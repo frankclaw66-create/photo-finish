@@ -63,3 +63,4 @@ html, body { margin: 0; background: var(--paper); }
   .strip-axis .axis-t:nth-child(2), .strip-axis .axis-t:nth-child(4) { display: none; }
   .axis-b { font-size: 11px; }
 }
+.pf a.in-block { color: var(--finish); }
