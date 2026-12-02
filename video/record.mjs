@@ -124,8 +124,14 @@ await card(`<p class="k">The idea</p><h2>Multiplayer games trust a server.</h2><
 await ov("wallet", true);
 
 // host
-await cap("Four modes", "Riddles, scrambled words, math sprints or emoji. The host picks one.", 200);
-for (const m of ["Unscramble", "Math sprint", "Emoji", "Riddles"]) { await click(page.getByRole("radio", { name: m, exact: true }), 380); await wait(500); }
+await cap("Four modes", "Quick puzzles: riddles, scrambled words, math sprints or emoji.", 200);
+for (const m of ["Unscramble", "Math sprint", "Emoji"]) { await click(page.getByRole("radio", { name: m, exact: true }), 380); await wait(450); }
+await cap("Games", "Or a real game: word guess with four, five or six letters, or a sliding block puzzle.", 200);
+await click(page.getByRole("radio", { name: "Games", exact: true }), 380); await wait(500);
+for (const m of ["6 letters", "4 letters"]) { await click(page.getByRole("radio", { name: m, exact: true }), 350); await wait(400); }
+await click(page.getByRole("radio", { name: "Block puzzle", exact: true }), 380); await wait(500);
+await click(page.getByRole("radio", { name: "4 × 4", exact: true }), 350); await wait(600);
+await click(page.getByRole("radio", { name: "Quick puzzles", exact: true }), 380); await wait(300);
 await cap("Host a race", "Pick a name and host a race. Every move is a hybrid-signed transaction.", 300);
 await click(page.getByLabel("Your name"), 600); await page.keyboard.type("ada", { delay: 110 });
 await click(page.getByRole("button", { name: "Host a race" }).first());

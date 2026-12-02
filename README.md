@@ -2,7 +2,7 @@
 
 **Five puzzles. The chain calls the photo finish.**
 
-A puzzle race for two to eight players on QoreChain, in four modes, built for **Build Before Q-Day**, category **Quantum Pass**. Testnet only (`qorechain-diana`).
+A puzzle race for two to eight players on QoreChain, in quick puzzles (four modes) and games (word guess, block puzzle), built for **Build Before Q-Day**, category **Quantum Pass**. Testnet only (`qorechain-diana`).
 
 Most multiplayer games trust a game server to start everyone together, keep the clock and say who won. Photo Finish has no game server for any of that. The chain is the room, the clock and the referee:
 
@@ -26,6 +26,13 @@ Most multiplayer games trust a game server to start everyone together, keep the 
 | Math sprint | `47 × 6 + 13` | Made from the start hash itself: no bank, nothing to leak |
 | Emoji | 🧱⛓️ → BLOCKCHAIN | A bank of 30 emoji pairs |
 
+## Games
+
+| Game | The race | Fair how |
+|---|---|---|
+| Word guess | Crack three hidden words of 4, 5 or 6 letters (host picks). Every guess must be a real word; each letter says right spot, wrong spot or not in it. | The server marks guesses, so answers never reach the page; finishes are sealed and checked against salted answer hashes after the race. |
+| Block puzzle | One sliding board, 3 × 3 or 4 × 4 (host picks), scrambled by the start transaction's hash. Same board for everyone. | Your finish seals your move list; afterwards every screen replays it and checks it solves the board. No server involved. |
+
 The host picks the mode; it's written into the opening transaction (`pf1 open <race> <name> <mode>`), so every screen agrees.
 
 ## Play
@@ -42,7 +49,7 @@ The host picks the mode; it's written into the opening transaction (`pf1 open <r
 A race is a mailbox address derived from its code (`bech32("qor", sha256("photo-finish/race/<code>")[0:20])`); nobody holds its key. Every move is a 1 uqor `MsgSend` to it with a memo:
 
 ```
-pf1 open <race> <name> <mode>   host opens (riddles, unscramble, math, emoji) and joins
+pf1 open <race> <name> <mode> [opt]   host opens (riddles, unscramble, math, emoji, words, slide) and joins; opt = word length or board size
 pf1 join <race> <name>       a player joins, before the start
 pf1 go   <race>              host starts; this tx hash picks the riddles
 pf1 done <race> <commit>     sha256("pf1|race|address|answers")
