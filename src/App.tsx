@@ -5,6 +5,7 @@ import { createClient } from "@qorechain/sdk";
 import { REST, TAG, fetchEntries, mailbox, newRaceId, short, txUrl, type Entry } from "./lib/chain";
 import { GAMES, MAX_PLAYERS, MODE_INFO, OPTIONS, QUICK, answerHash, cleanNick, commitment, countFor, encodeMoves, fold, limitFor, norm, scramble, slide, solved, standings, type Dir, type Mode, type Player, type Race, type Riddle } from "./lib/race";
 import { connect, explain, hasQorex, move } from "./lib/qorex";
+import { setSound, sfx, soundOn } from "./lib/sfx";
 
 // ---------- small helpers ----------
 const store = {
@@ -15,6 +16,18 @@ const fmt = (ms?: number) => (ms == null ? "" : `${Math.floor(ms / 60000)}:${Str
 const place = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th"}`;
 const isBot = (p: Player) => /-bot$/i.test(p.nick);
 const DEMO_RACE = "39c1aea9"; // a real race on testnet, replayed on the landing page
+
+// Players get a colour and an initial, in join order. Never vermilion: that stays "in a block".
+const PALETTE = ["#2F5FD0", "#237032", "#7048E8", "#0B7285", "#C2255C", "#8B5A2B", "#364FC7", "#495057"];
+const colorOf = (R: Race, addr: string) => PALETTE[Math.max(0, R.players.findIndex((p) => p.address === addr)) % PALETTE.length];
+function Badge({ R, p, size = 28, cls = "" }: { R: Race; p: Player; size?: number; cls?: string }) {
+  return <span className={`badge ${cls}`} style={{ background: colorOf(R, p.address), width: size, height: size, fontSize: size * 0.45 }} aria-hidden="true">{(p.nick[0] ?? "?").toUpperCase()}</span>;
+}
+
+function SoundToggle() {
+  const [on, setOn] = useState(soundOn());
+  return <button className="btn btn-quiet btn-sm" type="button" aria-pressed={on} onClick={() => { setSound(!on); setOn(!on); if (!on) sfx.correct(); }}>{on ? "Sound on" : "Sound off"}</button>;
+}
 
 const Check = () => <svg className="ic" viewBox="0 0 16 16" aria-hidden="true" style={{ width: 10, height: 10 }}><path d="M3.5 8.5l3 3 6-7" /></svg>;
 const Close = () => <svg className="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>;
@@ -155,11 +168,11 @@ function Strip({ R, now, me, scrub, sweepTo }: { R: Race; now: number; me?: stri
           const cls = `${d ? "is-fin" : ""} ${p.address === me ? "is-me" : ""} ${sv && p.verified === false ? "is-struck" : ""}`;
           return (
             <div key={p.address} className={`lane ${cls}`}>
-              <div className="lane-name"><span className="lane-place">{d ? seen.indexOf(p) + 1 : "–"}</span><span className="lane-who">{p.nick}</span><span className="lane-tag">{p.host ? "host" : isBot(p) ? "bot" : ""}</span></div>
+              <div className="lane-name"><span className="lane-place">{d ? seen.indexOf(p) + 1 : "–"}</span><Badge R={R} p={p} size={24} /><span className="lane-who">{p.nick}</span><span className="lane-tag">{p.host ? "host" : isBot(p) ? "bot" : ""}</span></div>
               <div className="lane-track">
                 {lobby ? <span className="lane-line is-ready" style={{ width: "100%" }} /> : <span className="lane-line" style={{ width: d ? pct(p.ms!) : pct(runTo) }} />}
                 {d && <span className="lane-mark" style={{ left: pct(p.ms!) }} />}
-                {racing && !d && <span className="lane-now" style={{ left: pct(runTo) }} />}
+                {!lobby && (d || racing) && <span className={`racer ${d ? "landed" : "running"}`} style={{ left: d ? pct(p.ms!) : pct(runTo), background: colorOf(R, p.address) }} aria-hidden="true">{(p.nick[0] ?? "?").toUpperCase()}</span>}
               </div>
               <div className="lane-tail">
                 <span className="num">{lobby ? "ready" : d ? <>{fmt(p.ms)} · <a className="in-block" href={txUrl(d.hash)} target="_blank" rel="noreferrer">block {d.height}</a></> : racing ? "racing" : scrub != null && p.done ? "not yet" : R.go && now < (R.startAt ?? 0) ? "on the line" : "didn't finish"}</span>
@@ -208,6 +221,7 @@ export function App() {
           {race && <span className="chip num">{race}</span>}
           <span className="rx-net small faint">diana testnet</span>
           <span style={{ flex: 1 }} />
+          {race && <SoundToggle />}
           {wallet.address
             ? <span className="chip num" title={wallet.address}><span className="dot" style={{ color: "var(--ink)" }} />{short(wallet.address)}</span>
             : <button className="btn btn-quiet btn-sm" type="button" onClick={wallet.connect}>Connect QoreX</button>}
@@ -384,12 +398,24 @@ function RacePage({ id, wallet }: { id: string; wallet: Wallet }) {
 
   // The sweep: when your finish lands while you watch, the reading line travels from the start block to your mark.
   const [sweep, setSweep] = useState<string | null>(null);
+  const [flash, setFlash] = useState(false);
+  // Countdown ticks, the start, and a soft knock whenever someone else's finish lands.
+  const secLeft = R?.go ? Math.ceil((R.startAt! - now) / 1000) : null;
+  const lastSec = useRef<number | null>(null);
+  useEffect(() => {
+    if (secLeft == null || secLeft === lastSec.current) return;
+    if (lastSec.current != null) { if (secLeft > 0 && secLeft <= 3) sfx.tick(); if (secLeft === 0) sfx.go(); }
+    lastSec.current = secLeft;
+  }, [secLeft]);
+  const finCount = R ? R.players.filter((p) => p.done).length : 0;
+  const lastFin = useRef(finCount);
+  useEffect(() => { if (finCount > lastFin.current && !(me?.done && lastFin.current === finCount - 1 && me.done.hash === R?.players.filter((p) => p.done).sort((a, b) => b.done!.height - a.done!.height)[0]?.done?.hash)) sfx.land(); lastFin.current = finCount; }, [finCount]); // eslint-disable-line react-hooks/exhaustive-deps
   const sweptRef = useRef(false);
   const myDone = me?.done?.hash;
   useEffect(() => {
     if (!myDone || sweptRef.current || !R?.startAt) return;
     sweptRef.current = true;
-    setSweep("0%");
+    setSweep("0%"); setFlash(true); sfx.finish(); setTimeout(() => setFlash(false), 700);
     const S = scaleFor(Math.max(me!.ms ?? 0, now - R.startAt));
     requestAnimationFrame(() => requestAnimationFrame(() => setSweep(`${Math.min(100, ((me!.ms ?? 0) / S) * 100).toFixed(2)}%`)));
     const t = setTimeout(() => setSweep(null), 1600);
@@ -457,17 +483,18 @@ function RacePage({ id, wallet }: { id: string; wallet: Wallet }) {
         )}
         {counting && (
           <div className="track-in" style={{ justifyItems: "start" }}>
-            <span className="num count-n" aria-live="assertive" key={Math.ceil(-raceMs / 1000)}>{Math.max(1, Math.ceil(-raceMs / 1000))}</span>
+            <span className="count-wrap"><span className="num count-n pulse" aria-live="assertive" key={Math.ceil(-raceMs / 1000)}>{Math.max(1, Math.ceil(-raceMs / 1000))}</span></span>
             <p className="muted">Started at <span className="num in-block">block {R.go!.height}</span> on every screen. {modeName(R.mode, R.opt)}: {R.mode === "slide" ? "one board" : R.mode === "words" ? "three words" : "five puzzles"}, {limitFor(R.mode) / 60000} minutes.</p>
           </div>
         )}
+        {started && !R.ended && raceMs < 1200 && <div className="go-splash" aria-hidden="true">GO</div>}
         {started && !R.ended && me && !me.done && (R.mode === "slide" ? <SlideTrack R={R} me={me} now={now} tx={tx} />
           : riddles ? (R.mode === "words" ? <WordTrack R={R} me={me} riddles={riddles} now={now} tx={tx} /> : <Track R={R} me={me} riddles={riddles} now={now} tx={tx} />)
           : <div className="track-in"><span className="skel" style={{ width: "70%", height: 28 }} /><p className="small muted">Fetching the puzzles this start block picked…</p></div>)}
         {started && !R.ended && me?.done && (
           <div className="track-in rise" role="status">
             <p className="small muted">You finished</p>
-            <p className="num place">{place(order.indexOf(me) + 1)}</p>
+            <p className="num place place-in">{place(order.indexOf(me) + 1)}{order.indexOf(me) === 0 ? "!" : ""}</p>
             <p className="num"><b>{fmt(me.ms)}</b> · <a className="in-block" href={txUrl(me.done.hash)} target="_blank" rel="noreferrer">block {me.done.height}</a></p>
             <p className="muted">Your answers stay sealed until the race ends, so nobody still racing can copy them.</p>
             <p className="small faint">{R.players.filter((p) => !p.done).length} still racing.</p>
@@ -482,6 +509,7 @@ function RacePage({ id, wallet }: { id: string; wallet: Wallet }) {
         )}
         {R.ended && (
           <div className="track-in">
+            {order.length > 0 && <Podium R={R} order={order} />}
             <div className="row" style={{ gap: 12 }}><h2 className="track-title">{winner ? `${winner.nick} wins` : "Nobody finished"}</h2>{winner?.verified && <span className="chip"><span className="mark-ok" style={{ margin: 0, width: 14, height: 14 }}><Check /></span>answers check</span>}</div>
             <p className="muted">The race is over, so answers can open now. A place counts once its answers match the sealed finish and every {MODE_INFO[R.mode].noun.toLowerCase()}.</p>
             {me?.done && !me.show && (myAnswers.length === countFor(R.mode)
@@ -503,6 +531,7 @@ function RacePage({ id, wallet }: { id: string; wallet: Wallet }) {
         <Strip R={R} now={now} me={wallet.address} scrub={scrubV} sweepTo={sweep} />
       </section>
 
+      {flash && <div className="flash" aria-hidden="true" />}
       <dialog className="modal" ref={modal} aria-labelledby="rm-title" onClick={(e) => { if (e.target === modal.current) modal.current?.close(); }}>
         <div className="modal-body"><h2 className="modal-title" id="rm-title">Start the race?</h2>
           <p className="muted">Players can't join after the start. The start transaction's hash {R.mode === "slide" ? "scrambles the board" : "picks the puzzles"}, so you don't know {R.mode === "slide" ? "it" : "them"} either.</p>
@@ -575,6 +604,7 @@ function Track({ R, me, riddles, now, tx }: { R: Race; me: Player; riddles: Ridd
   const [guess, setGuess] = useState("");
   const [wrong, setWrong] = useState(0);
   const [hint, setHint] = useState(false);
+  const [pop, setPop] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const i = answers.length;
   useEffect(() => { store.set(key, JSON.stringify(answers)); setHint(false); setGuess(""); setWrong(0); input.current?.focus(); }, [answers, key]);
@@ -586,8 +616,8 @@ function Track({ R, me, riddles, now, tx }: { R: Race; me: Player; riddles: Ridd
   const check = (e: React.FormEvent) => {
     e.preventDefault();
     if (!norm(guess)) return;
-    if (r.hashes.includes(answerHash(R.id, r.id, guess))) setAnswers([...answers, norm(guess)]);
-    else { setWrong((w) => w + 1); setGuess(""); }
+    if (r.hashes.includes(answerHash(R.id, r.id, guess))) { sfx.correct(); setPop((n) => n + 1); setAnswers([...answers, norm(guess)]); }
+    else { sfx.wrong(); setWrong((w) => w + 1); setGuess(""); }
   };
   let text: ReactNode = r.text;
   if (R.mode === "unscramble") text = <>Unscramble <span className="num" style={{ letterSpacing: ".14em" }}>{r.text}</span></>;
@@ -595,9 +625,10 @@ function Track({ R, me, riddles, now, tx }: { R: Race; me: Player; riddles: Ridd
   if (R.mode === "emoji") text = <span style={{ fontSize: 56, lineHeight: "64px" }}>{r.text}</span>;
   return (
     <div className="track-in">
-      <div className="five" aria-hidden="true">{riddles.map((x, k) => <span key={x.id} className={k < i ? "is-ok" : k === i ? "is-now" : ""} />)}</div>
+      <div className="five" aria-hidden="true">{riddles.map((x, k) => <span key={x.id} className={k < i ? `is-ok ${k === i - 1 ? "seg-pop" : ""}` : k === i ? "is-now" : ""} />)}</div>
       <p className="small muted">{noun} {i + 1} of {riddles.length} · <span className="num">{fmt(Math.max(0, now - R.startAt!))}</span></p>
-      <p className="puzzle rise" key={r.id} id="r-pt">{text}</p>
+      {pop > 0 && <span className="correct-pop" key={`p${pop}`} aria-hidden="true">✓ Correct</span>}
+      <p className="puzzle slide-in" key={r.id} id="r-pt">{text}</p>
       <form className="answer" onSubmit={check}>
         <label className="vh" htmlFor="r-ans">Your answer</label>
         <input id="r-ans" ref={input} className={`input input-lg ${wrong ? "nudge" : ""}`} key={`w${wrong}`} value={guess} onChange={(e) => setGuess(e.target.value)} placeholder={r.kind === "number" ? "the answer" : `${r.letters} letters`} inputMode={r.kind === "number" ? "numeric" : "text"} autoComplete="off" autoCapitalize="off" spellCheck={false} enterKeyHint="go" aria-invalid={wrong > 0} aria-describedby="r-pt r-msg" autoFocus />
@@ -607,6 +638,22 @@ function Track({ R, me, riddles, now, tx }: { R: Race; me: Player; riddles: Ridd
         {!r.hint ? <span className="small faint">No hints in a sprint.</span> : hint ? <p className="small"><b>Hint.</b> {r.hint}</p> : <button className="btn btn-quiet btn-sm" type="button" onClick={() => setHint(true)}>Show a hint</button>}
         {wrong > 0 && <p className="msg msg-error"><span className="mark-err" aria-hidden="true">×</span><span>Not that one. Checked in your browser; nothing was sent.</span></p>}
       </div>
+    </div>
+  );
+}
+
+function Podium({ R, order }: { R: Race; order: Player[] }) {
+  const top = order.slice(0, 3), arrange = [top[1], top[0], top[2]];
+  return (
+    <div className="podium" aria-label="Podium">
+      {arrange.map((p, k) => p ? (
+        <div key={p.address} className={`pod pod-${[2, 1, 3][k]}`} style={{ animationDelay: `${[0.15, 0, 0.3][k]}s` }}>
+          <Badge R={R} p={p} size={[40, 52, 36][k]} />
+          <b>{p.nick}</b>
+          <span className="num small">{fmt(p.ms)}{p.verified ? " ✓" : ""}</span>
+          <span className="pod-step num">{[2, 1, 3][k]}</span>
+        </div>
+      ) : <div key={k} />)}
     </div>
   );
 }
@@ -658,10 +705,13 @@ function WordTrack({ R, me, riddles, now, tx }: { R: Race; me: Player; riddles: 
       const r = await fetch(`/api/guess?race=${R.id}&go=${R.go!.hash}&i=${i}&g=${g}`);
       const j = await r.json();
       if (!r.ok) { setMsg(j.error ?? "Couldn't check that guess."); return; }
-      if (!j.ok) { setMsg(`${j.why}.`); setNudge((x) => x + 1); return; }
+      if (!j.ok) { sfx.wrong(); setMsg(`${j.why}.`); setNudge((x) => x + 1); return; }
       setGuess("");
-      if (j.marks === "g".repeat(n) && riddles[i].hashes.includes(answerHash(R.id, riddles[i].id, g))) { setRows([]); setAnswers([...answers, g]); setMsg(""); }
-      else setRows([...rows, { g, marks: j.marks }]);
+      setRows([...rows, { g, marks: j.marks }]);
+      if (j.marks === "g".repeat(n) && riddles[i].hashes.includes(answerHash(R.id, riddles[i].id, g))) {
+        sfx.correct(); setMsg("");
+        setTimeout(() => { setRows([]); setAnswers((a) => [...a, g]); }, 160 * n + 600); // let the tiles flip first
+      } else sfx.tick();
     } catch { setMsg("Couldn't reach the server. Try again."); } finally { setBusy(false); input.current?.focus(); }
   };
   const shown = rows.slice(-6);
@@ -670,7 +720,7 @@ function WordTrack({ R, me, riddles, now, tx }: { R: Race; me: Player; riddles: 
       <div className="five" aria-hidden="true" style={{ gridTemplateColumns: `repeat(${riddles.length}, minmax(0, 1fr))` }}>{riddles.map((x, k) => <span key={x.id} className={k < i ? "is-ok" : k === i ? "is-now" : ""} />)}</div>
       <p className="small muted">Word {i + 1} of {riddles.length} · {n} letters · {rows.length} guess{rows.length === 1 ? "" : "es"} · <span className="num">{fmt(Math.max(0, now - R.startAt!))}</span></p>
       <div className="wg" style={{ ["--n" as any]: n }} role="list" aria-label="Your guesses">
-        {shown.map((r, k) => <div key={rows.length - shown.length + k} className="wg-row rise" role="listitem" aria-label={`${r.g}: ${[...r.marks].map((m, j) => `${r.g[j]} ${m === "g" ? "right spot" : m === "y" ? "wrong spot" : "not in it"}`).join(", ")}`}>{[...r.g].map((ch, j) => <span key={j} className={`wg-t ${r.marks[j]}`}>{ch}</span>)}</div>)}
+        {shown.map((r, k) => <div key={rows.length - shown.length + k} className={`wg-row ${r.marks === "g".repeat(n) ? "win" : ""}`} role="listitem" aria-label={`${r.g}: ${[...r.marks].map((m, j) => `${r.g[j]} ${m === "g" ? "right spot" : m === "y" ? "wrong spot" : "not in it"}`).join(", ")}`}>{[...r.g].map((ch, j) => <span key={j} className={`wg-t flip ${r.marks[j]}`} style={{ animationDelay: `${j * 160}ms` }}>{ch}</span>)}</div>)}
         <div className="wg-row" aria-hidden="true">{Array.from({ length: n }, (_, j) => <span key={j} className="wg-t cur">{norm(guess)[j] ?? ""}</span>)}</div>
       </div>
       <form className="answer" onSubmit={submit}>
@@ -697,7 +747,7 @@ function SlideTrack({ R, me, now, tx }: { R: Race; me: Player; now: number; tx: 
   const done = board.join(",") === solved(n).join(",");
   const answers = done ? [encodeMoves(moves)] : [];
   useEffect(() => { if (done) store.set(`pf:progress:${R.id}:${me.address}`, JSON.stringify(answers)); }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
-  const go = useCallback((d: Dir) => { if (slide(board, n, d)) setMoves((m) => m + d); }, [board, n]);
+  const go = useCallback((d: Dir) => { if (slide(board, n, d)) { sfx.slide(); setMoves((m) => m + d); } }, [board, n]);
   useEffect(() => {
     const f = (e: KeyboardEvent) => { const d = ({ ArrowUp: "U", ArrowDown: "D", ArrowLeft: "L", ArrowRight: "R" } as Record<string, Dir>)[e.key]; if (d && !done) { e.preventDefault(); go(d); } };
     addEventListener("keydown", f); return () => removeEventListener("keydown", f);
@@ -712,8 +762,8 @@ function SlideTrack({ R, me, now, tx }: { R: Race; me: Player; now: number; tx: 
       <div className="sb" style={{ ["--n" as any]: n }} role="grid" aria-label={`Sliding board, ${n} by ${n}`}>
         {board.map((v, t) => {
           const d = dirFor(t);
-          return v ? <button key={v} type="button" className={`sb-t ${v === t + 1 ? "ok" : ""}`} style={{ gridRow: Math.floor(t / n) + 1, gridColumn: (t % n) + 1 }} disabled={!d} onClick={() => d && go(d)} aria-label={`Tile ${v}${d ? ", can slide" : ""}`}>{v}</button>
-            : <span key="gap" className="sb-gap" style={{ gridRow: Math.floor(t / n) + 1, gridColumn: (t % n) + 1 }} aria-hidden="true" />;
+          const pos = { left: `calc(6px + (100% - 12px) * ${(t % n) / n})`, top: `calc(6px + (100% - 12px) * ${Math.floor(t / n) / n})` };
+          return v ? <button key={v} type="button" className={`sb-t ${v === t + 1 ? "ok" : ""}`} style={pos} disabled={!d} onClick={() => d && go(d)} aria-label={`Tile ${v}${d ? ", can slide" : ""}`}>{v}</button> : null;
         })}
       </div>
       <div className="row-between"><p className="small muted">Tap a tile next to the gap, or use the arrow keys. Put them in order, 1 to {n * n - 1}, gap last.</p>
