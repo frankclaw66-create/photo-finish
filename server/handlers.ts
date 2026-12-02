@@ -7,9 +7,9 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { readFileSync, existsSync } from "node:fs";
-import { REST, TAG, fetchEntries, mailbox, msgSend } from "../src/lib/chain";
-import { RIDDLES_PER_RACE, answerHash, commitment, fold, norm, type Riddle } from "../src/lib/race";
-import { submit, walletFromMnemonic, type Wallet } from "./tx";
+import { REST, TAG, fetchEntries, mailbox, msgSend } from "../src/lib/chain.js";
+import { RIDDLES_PER_RACE, answerHash, commitment, fold, norm, type Riddle } from "../src/lib/race.js";
+import { submit, walletFromMnemonic, type Wallet } from "./tx.js";
 
 type BankItem = { id: string; text: string; hint: string; answers: string[] };
 type Res = { status: number; body: string; headers?: Record<string, string> };

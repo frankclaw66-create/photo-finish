@@ -5,7 +5,7 @@ import { SignMode } from "cosmjs-types/cosmos/tx/signing/v1beta1/signing";
 import { AuthInfo, TxBody } from "cosmjs-types/cosmos/tx/v1beta1/tx";
 import { addressFromPublicKey, buildRegisterPqKeyMessage, deriveCanonicalPqKey, deriveClassicalKey, signHybrid, toHex } from "@qorechain/qoresign";
 import { broadcastTx, fetchPqKeyStatus, simulateTx, submitWithSignBytesFallback } from "@qorechain/qoresign/network";
-import { CHAIN_ID, REST, waitForTx } from "../src/lib/chain";
+import { CHAIN_ID, REST, waitForTx } from "../src/lib/chain.js";
 
 export type Wallet = ReturnType<typeof walletFromMnemonic>;
 

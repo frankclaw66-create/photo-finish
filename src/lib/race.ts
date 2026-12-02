@@ -6,7 +6,7 @@
 //   pf1 go   <race>               the host starts it; this transaction's hash picks the riddles
 //   pf1 done <race> <commit>      a player finishes: sha256 of the race, their address and their answers
 //   pf1 show <race> <answers>     after the race, the answers, checked against the commitment and the riddles
-import { shaHex, type Entry } from "./chain";
+import { shaHex, type Entry } from "./chain.js";
 
 export const COUNTDOWN_MS = 6_000;      // from the start block to "go", so every screen starts together
 export const LIMIT_MS = 8 * 60_000;     // finishes after this don't count

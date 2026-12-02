@@ -1,4 +1,4 @@
-import { handleBots } from "../server/handlers";
+import { handleBots } from "../server/handlers.js";
 export const config = { maxDuration: 60 };
 export default async function handler(req: any, res: any) {
   const u = new URL(req.url, "http://x");

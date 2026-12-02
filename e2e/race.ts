@@ -5,9 +5,9 @@ import { chromium } from "playwright";
 import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { generateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
-import { CHAIN_ID } from "../src/lib/chain";
-import { norm } from "../src/lib/race";
-import { ensurePq, submit, walletFromMnemonic } from "../server/tx";
+import { CHAIN_ID } from "../src/lib/chain.js";
+import { norm } from "../src/lib/race.js";
+import { ensurePq, submit, walletFromMnemonic } from "../server/tx.js";
 
 const BASE = process.env.URL ?? "http://localhost:5188/";
 const kf = new URL("../.keys/player.json", import.meta.url);
