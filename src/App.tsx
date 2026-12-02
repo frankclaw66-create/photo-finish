@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createClient } from "@qorechain/sdk";
 import { REST, TAG, fetchEntries, mailbox, newRaceId, short, txUrl, type Entry } from "./lib/chain";
-import { LIMIT_MS, MAX_PLAYERS, MODES, MODE_INFO, RIDDLES_PER_RACE, answerHash, cleanNick, commitment, fold, norm, standings, type Mode, type Player, type Race, type Riddle } from "./lib/race";
+import { GAMES, MAX_PLAYERS, MODE_INFO, OPTIONS, QUICK, answerHash, cleanNick, commitment, countFor, encodeMoves, fold, limitFor, norm, scramble, slide, solved, standings, type Dir, type Mode, type Player, type Race, type Riddle } from "./lib/race";
 import { connect, explain, hasQorex, move } from "./lib/qorex";
 
 // ---------- small helpers ----------
@@ -126,7 +126,7 @@ function useRace(id: string) {
 // ---------- the photo: a slit-scan strip ----------
 /** Time at a block, from the moves seen: the latest move time at or before it. */
 const timeAt = (R: Race, block: number) => Math.max(...R.entries.filter((e) => e.height <= block).map((e) => e.time), R.go?.time ?? 0);
-const scaleFor = (ms: number) => [60000, 120000, 240000, 480000].find((v) => v >= ms * 1.08) || 480000;
+const scaleFor = (ms: number) => [60000, 120000, 240000, 480000, 600000].find((v) => v >= ms * 1.08) || 600000;
 
 function Strip({ R, now, me, scrub, sweepTo }: { R: Race; now: number; me?: string; scrub?: number | null; sweepTo?: string | null }) {
   const lobby = !R.go;
@@ -175,7 +175,7 @@ function Strip({ R, now, me, scrub, sweepTo }: { R: Race; now: number; me?: stri
         })}
         <div className="sweep-col" aria-hidden="true">
           {sweepTo && <span className="sweep" style={{ left: sweepTo }} />}
-          {!lobby && S === LIMIT_MS && <span className="strip-limit" style={{ left: "100%" }} />}
+          {!lobby && S >= limitFor(R.mode) && <span className="strip-limit" style={{ left: "100%" }} />}
         </div>
       </div>
     </div>
@@ -219,15 +219,29 @@ export function App() {
   );
 }
 
-function ModeSeg({ mode, setMode }: { mode: Mode; setMode: (m: Mode) => void }) {
-  const i = MODES.indexOf(mode);
+const modeName = (mode: Mode, opt: number) => `${MODE_INFO[mode].name}${OPTIONS[mode] ? ` · ${OPTIONS[mode]!.name(opt)}` : ""}`;
+
+function Seg<T extends string | number>({ label, id, values, value, set, name }: { label: string; id: string; values: T[]; value: T; set: (v: T) => void; name: (v: T) => string }) {
+  const i = values.indexOf(value);
   return (
     <div className="field">
-      <span className="field-label" id="mode-l">Mode</span>
-      <div className="seg seg-lg" role="radiogroup" aria-labelledby="mode-l">
-        <span className="seg-ind" style={{ width: `calc((100% - 8px) / ${MODES.length})`, transform: `translateX(${i * 100}%)` }} />
-        {MODES.map((m) => <button key={m} type="button" role="radio" aria-checked={mode === m} className="seg-opt" onClick={() => setMode(m)}>{MODE_INFO[m].name}</button>)}
+      <span className="field-label" id={id}>{label}</span>
+      <div className="seg seg-lg" role="radiogroup" aria-labelledby={id}>
+        <span className="seg-ind" style={{ width: `calc((100% - 8px) / ${values.length})`, transform: `translateX(${i * 100}%)` }} />
+        {values.map((v) => <button key={String(v)} type="button" role="radio" aria-checked={value === v} className="seg-opt" onClick={() => set(v)}>{name(v)}</button>)}
       </div>
+    </div>
+  );
+}
+
+function ModePicker({ mode, setMode, opt, setOpt }: { mode: Mode; setMode: (m: Mode) => void; opt: number; setOpt: (n: number) => void }) {
+  const section = GAMES.includes(mode) ? "games" : "quick";
+  const o = OPTIONS[mode];
+  return (
+    <div style={{ display: "grid", gap: 14 }}>
+      <Seg label="Section" id="sec-l" values={["quick", "games"] as const as unknown as string[]} value={section} set={(v) => { const m = v === "games" ? GAMES[0] : QUICK[0]; setMode(m); setOpt(OPTIONS[m]?.def ?? 0); }} name={(v) => (v === "games" ? "Games" : "Quick puzzles")} />
+      <Seg label="Mode" id="mode-l" values={section === "games" ? GAMES : QUICK} value={mode} set={(m) => { setMode(m); setOpt(OPTIONS[m]?.def ?? 0); }} name={(m) => MODE_INFO[m].name} />
+      {o && <Seg label={o.label} id="opt-l" values={o.values} value={opt} set={setOpt} name={o.name} />}
       <p className="small muted mode-blurb">{MODE_INFO[mode].blurb}</p>
     </div>
   );
@@ -235,7 +249,8 @@ function ModeSeg({ mode, setMode }: { mode: Mode; setMode: (m: Mode) => void }) 
 
 function Landing({ wallet }: { wallet: Wallet }) {
   const [nick, setNick] = useState(store.get("pf:nick"));
-  const [mode, setMode] = useState<Mode>(store.get("pf:mode", "riddles") as Mode);
+  const [mode, setMode] = useState<Mode>((store.get("pf:mode", "riddles") as Mode) in MODE_INFO ? (store.get("pf:mode", "riddles") as Mode) : "riddles");
+  const [opt, setOpt] = useState<number>(OPTIONS[mode]?.def ?? 0);
   const [code, setCode] = useState("");
   const [codeTouched, setCodeTouched] = useState(false);
   const [opening, setOpening] = useState("");
@@ -243,7 +258,7 @@ function Landing({ wallet }: { wallet: Wallet }) {
   const host = async () => {
     const n = cleanNick(nick); store.set("pf:nick", n); store.set("pf:mode", mode); setNick(n);
     const id = newRaceId(); setOpening(id);
-    const r = await tx.run("open", `${TAG} open ${id} ${n} ${mode}`, id);
+    const r = await tx.run("open", `${TAG} open ${id} ${n} ${mode}${OPTIONS[mode] ? ` ${opt}` : ""}`, id);
     if (r) setTimeout(() => { location.hash = `#/r/${id}`; }, 700);
   };
   const codeOk = /^[0-9a-f]{8}$/.test(code);
@@ -259,12 +274,12 @@ function Landing({ wallet }: { wallet: Wallet }) {
         <div style={{ display: "grid", gap: 20 }}>
           <p className="small muted">A puzzle race on QoreChain</p>
           <h1 className="ld-h1">Five puzzles. <em>The chain calls the photo finish.</em></h1>
-          <p className="ld-lede">Race friends through five riddles, scrambled words, sums or emoji. Nobody, the host included, knows the puzzles until the start block, and the finishing order is the order of the blocks.</p>
+          <p className="ld-lede">Race friends through quick puzzles (riddles, scrambled words, sums, emoji) or a real game: word guess or a sliding block puzzle. Nobody, the host included, knows the puzzles until the start block, and the finishing order is the order of the blocks.</p>
         </div>
         <div className="ld-card">
           <div className="field"><label className="field-label" htmlFor="l-name">Your name</label>
             <div className="control"><input id="l-name" className="input" value={nick} onChange={(e) => setNick(e.target.value)} placeholder="e.g. ada" maxLength={16} autoComplete="nickname" /></div></div>
-          <ModeSeg mode={mode} setMode={setMode} />
+          <ModePicker mode={mode} setMode={setMode} opt={opt} setOpt={setOpt} />
           <button className="btn btn-primary btn-block" type="button" onClick={host} disabled={tx.busy} aria-busy={tx.busy}>Host a race</button>
           <p className="micro faint">Opening a race is one hybrid-signed transaction. Alone? Add two bots in the lobby.</p>
           <TxSteps tx={tx.t} kind="open" retry={tx.retry} />
@@ -298,12 +313,20 @@ function Landing({ wallet }: { wallet: Wallet }) {
       </section>
 
       <section className="ld-sec" aria-labelledby="l-modes">
-        <h2 id="l-modes">Four modes</h2>
+        <div style={{ display: "grid", gap: 6 }}><h2 id="l-modes">Quick puzzles</h2><p className="muted">Five short puzzles each. Fast, and fair to everyone in the room.</p></div>
         <div className="ld-modes">
           <div className="ld-mode"><b>Riddles</b><span className="ex">What has hands but can't clap?</span><span className="small muted">A server-side bank of 40, picked by the start hash.</span></div>
           <div className="ld-mode"><b>Unscramble</b><span className="ex num">T B U Q I → QUBIT</span><span className="small muted">40 words, letters shuffled by the start hash.</span></div>
           <div className="ld-mode"><b>Math sprint</b><span className="ex num">47 × 6 + 13</span><span className="small muted">Made from the start hash itself: no bank, nothing to leak.</span></div>
           <div className="ld-mode"><b>Emoji</b><span className="ex">🧱⛓️ → BLOCKCHAIN</span><span className="small muted">A bank of 30 emoji pairs.</span></div>
+        </div>
+      </section>
+
+      <section className="ld-sec" aria-labelledby="l-games">
+        <div style={{ display: "grid", gap: 6 }}><h2 id="l-games">Games</h2><p className="muted">Longer races with a real game in them. Same rules: the start block deals, finishes are sealed, block order decides.</p></div>
+        <div className="ld-modes ld-games">
+          <div className="ld-mode"><b>Word guess</b><span className="ex"><span className="tiles-demo" aria-label="C right spot, H wrong spot, A not in the word, I right spot, N right spot"><i className="g">C</i><i className="y">H</i><i className="x">A</i><i className="g">I</i><i className="g">N</i></span></span><span className="small muted">Three hidden words, 4, 5 or 6 letters (the host picks). Every guess must be a real word; each letter says right spot, wrong spot or not in it. The answers stay on the server, so nobody can read them out of the page.</span></div>
+          <div className="ld-mode"><b>Block puzzle</b><span className="ex"><span className="board-demo" aria-hidden="true">{[1, 2, 3, 4, 5, 6, 7, 0, 8].map((t) => <i key={t} className={t ? "" : "gap"}>{t || ""}</i>)}</span></span><span className="small muted">One sliding board, 3 × 3 or 4 × 4, scrambled by the start block's hash: everyone gets the same one. Your finish seals your moves; afterwards every screen replays them and checks they solve the board. No server involved.</span></div>
         </div>
       </section>
 
@@ -406,10 +429,10 @@ function RacePage({ id, wallet }: { id: string; wallet: Wallet }) {
     <main className="rx-main">
       <div className="rx-head">
         <div style={{ display: "grid", gap: 6 }}>
-          <p className="small muted">Race <span className="num">{id}</span> · {MODE_INFO[R.mode].name} · hosted by {R.players[0]?.nick} · {R.players.length} player{R.players.length > 1 ? "s" : ""}</p>
+          <p className="small muted">Race <span className="num">{id}</span> · {modeName(R.mode, R.opt)} · hosted by {R.players[0]?.nick} · {R.players.length} player{R.players.length > 1 ? "s" : ""}</p>
           <h1 className="rx-h1">{stateWord}</h1>
         </div>
-        <div className="rx-clock"><span className="num rx-time" role="timer" aria-label="Race clock">{clock}</span><span className="num small faint">{R.go ? <span className="in-block">start block {R.go.height}</span> : "not started"} · limit 8:00</span></div>
+        <div className="rx-clock"><span className="num rx-time" role="timer" aria-label="Race clock">{clock}</span><span className="num small faint">{R.go ? <span className="in-block">start block {R.go.height}</span> : "not started"} · limit {fmt(limitFor(R.mode))}</span></div>
       </div>
 
       <section className="track" aria-label="Your race">
@@ -425,7 +448,7 @@ function RacePage({ id, wallet }: { id: string; wallet: Wallet }) {
                 <button className="btn btn-primary" type="button" disabled={R.players.length < 2 || tx.busy} aria-busy={tx.busy} onClick={() => modal.current?.showModal()}>Start the race</button>
               </div>
               <TxSteps tx={tx.t} kind="go" retry={tx.retry} />
-              <p className="micro faint">Mode: {MODE_INFO[R.mode].name}. The start transaction's hash picks the puzzles, so you don't know them either.</p>
+              <p className="micro faint">Mode: {modeName(R.mode, R.opt)}. The start transaction's hash {R.mode === "slide" ? "scrambles the board" : "picks the puzzles"}, so you don't know {R.mode === "slide" ? "it" : "them"} either.</p>
             </> : me ? <>
               <h2 className="track-title">You're in.</h2>
               <p className="muted">Waiting for {R.players[0]?.nick} to start. Keep this screen open: the countdown starts on every screen at the same block.</p>
@@ -435,10 +458,12 @@ function RacePage({ id, wallet }: { id: string; wallet: Wallet }) {
         {counting && (
           <div className="track-in" style={{ justifyItems: "start" }}>
             <span className="num count-n" aria-live="assertive" key={Math.ceil(-raceMs / 1000)}>{Math.max(1, Math.ceil(-raceMs / 1000))}</span>
-            <p className="muted">Started at <span className="num in-block">block {R.go!.height}</span> on every screen. {MODE_INFO[R.mode].name}: {RIDDLES_PER_RACE} puzzles, {LIMIT_MS / 60000} minutes.</p>
+            <p className="muted">Started at <span className="num in-block">block {R.go!.height}</span> on every screen. {modeName(R.mode, R.opt)}: {R.mode === "slide" ? "one board" : R.mode === "words" ? "three words" : "five puzzles"}, {limitFor(R.mode) / 60000} minutes.</p>
           </div>
         )}
-        {started && !R.ended && me && !me.done && (riddles ? <Track R={R} me={me} riddles={riddles} now={now} tx={tx} /> : <div className="track-in"><span className="skel" style={{ width: "70%", height: 28 }} /><p className="small muted">Fetching the puzzles this start block picked…</p></div>)}
+        {started && !R.ended && me && !me.done && (R.mode === "slide" ? <SlideTrack R={R} me={me} now={now} tx={tx} />
+          : riddles ? (R.mode === "words" ? <WordTrack R={R} me={me} riddles={riddles} now={now} tx={tx} /> : <Track R={R} me={me} riddles={riddles} now={now} tx={tx} />)
+          : <div className="track-in"><span className="skel" style={{ width: "70%", height: 28 }} /><p className="small muted">Fetching the puzzles this start block picked…</p></div>)}
         {started && !R.ended && me?.done && (
           <div className="track-in rise" role="status">
             <p className="small muted">You finished</p>
@@ -452,21 +477,21 @@ function RacePage({ id, wallet }: { id: string; wallet: Wallet }) {
           <div className="track-in">
             <h2 className="track-title">You're watching.</h2>
             <p className="muted">The board updates as each finish lands on chain. You can watch any race without a wallet.</p>
-            {riddles && <div style={{ display: "grid", gap: 8 }}><p className="small muted">The start block picked these five</p><ol className="pz-list">{riddles.map((r, k) => <li key={r.id}><span className="num faint">{k + 1}</span><span>{r.text}</span><span /></li>)}</ol></div>}
+            {riddles && QUICK.includes(R.mode) && <div style={{ display: "grid", gap: 8 }}><p className="small muted">The start block picked these five</p><ol className="pz-list">{riddles.map((r, k) => <li key={r.id}><span className="num faint">{k + 1}</span><span>{r.text}</span><span /></li>)}</ol></div>}
           </div>
         )}
         {R.ended && (
           <div className="track-in">
             <div className="row" style={{ gap: 12 }}><h2 className="track-title">{winner ? `${winner.nick} wins` : "Nobody finished"}</h2>{winner?.verified && <span className="chip"><span className="mark-ok" style={{ margin: 0, width: 14, height: 14 }}><Check /></span>answers check</span>}</div>
             <p className="muted">The race is over, so answers can open now. A place counts once its answers match the sealed finish and every {MODE_INFO[R.mode].noun.toLowerCase()}.</p>
-            {me?.done && !me.show && (myAnswers.length === RIDDLES_PER_RACE
+            {me?.done && !me.show && (myAnswers.length === countFor(R.mode)
               ? <div><button className="btn btn-primary" type="button" disabled={tx.busy} aria-busy={tx.busy} onClick={() => tx.run("show", `${TAG} show ${R.id} ${myAnswers.map(norm).join(",")}`)}>Show my answers to confirm my place</button></div>
               : <p className="msg msg-error"><span className="mark-err" aria-hidden="true">×</span><span>This browser doesn't have your answers, so it can't confirm your place. Open the race on the device you raced on.</span></p>)}
             <TxSteps tx={tx.t} kind="show" retry={tx.retry} />
             {me?.verified && <p className="msg" role="status" style={{ color: "var(--ink)" }}><span className="mark-ok" aria-hidden="true"><Check /></span><span>Your answers check. {place(order.indexOf(me) + 1)} place stands.</span></p>}
-            {me && !me.done && <p className="msg msg-error"><span className="mark-err" aria-hidden="true">×</span><span>The time limit passed before you sealed a finish. Finishes after 8:00 don't count.</span></p>}
+            {me && !me.done && <p className="msg msg-error"><span className="mark-err" aria-hidden="true">×</span><span>The time limit passed before you sealed a finish. Finishes after {fmt(limitFor(R.mode))} don't count.</span></p>}
             {scrubV != null && <Replay R={R} value={scrubV} onChange={setScrub} />}
-            {riddles && <details className="pz-details"><summary>The puzzles and answers</summary><ol className="pz-list">{riddles.map((r, k) => <li key={r.id}><span className="num faint">{k + 1}</span><span>{r.text}</span><span className="num">{order.find((p) => p.answers && p.verified)?.answers?.[k] ?? "…"}</span></li>)}</ol></details>}
+            {riddles && R.mode !== "slide" && <details className="pz-details"><summary>The puzzles and answers</summary><ol className="pz-list">{riddles.map((r, k) => <li key={r.id}><span className="num faint">{k + 1}</span><span>{r.text || `Word ${k + 1}`}</span><span className="num">{order.find((p) => p.answers && p.verified)?.answers?.[k]?.toUpperCase() ?? "…"}</span></li>)}</ol></details>}
           </div>
         )}
         {botMsg && <p className="msg msg-error" style={{ marginTop: 12 }}><span className="mark-err" aria-hidden="true">×</span><span>{botMsg}</span></p>}
@@ -480,8 +505,8 @@ function RacePage({ id, wallet }: { id: string; wallet: Wallet }) {
 
       <dialog className="modal" ref={modal} aria-labelledby="rm-title" onClick={(e) => { if (e.target === modal.current) modal.current?.close(); }}>
         <div className="modal-body"><h2 className="modal-title" id="rm-title">Start the race?</h2>
-          <p className="muted">Players can't join after the start. The start transaction's hash picks the puzzles, so you don't know them either.</p>
-          <p className="small num faint">{MODE_INFO[R.mode].name} · {RIDDLES_PER_RACE} puzzles · {LIMIT_MS / 60000} minutes · {R.players.length} players</p></div>
+          <p className="muted">Players can't join after the start. The start transaction's hash {R.mode === "slide" ? "scrambles the board" : "picks the puzzles"}, so you don't know {R.mode === "slide" ? "it" : "them"} either.</p>
+          <p className="small num faint">{modeName(R.mode, R.opt)} · {limitFor(R.mode) / 60000} minutes · {R.players.length} players</p></div>
         <div className="modal-actions"><button className="btn btn-secondary" type="button" onClick={() => modal.current?.close()}>Not yet</button>
           <button className="btn btn-primary" type="button" autoFocus onClick={() => { modal.current?.close(); tx.run("go", `${TAG} go ${R.id}`); }}>Start the race</button></div>
       </dialog>
@@ -554,22 +579,9 @@ function Track({ R, me, riddles, now, tx }: { R: Race; me: Player; riddles: Ridd
   const i = answers.length;
   useEffect(() => { store.set(key, JSON.stringify(answers)); setHint(false); setGuess(""); setWrong(0); input.current?.focus(); }, [answers, key]);
   const finished = i >= riddles.length;
-  const commit = finished ? commitment(R.id, me.address, answers) : "";
-  const sent = useRef(false);
-  const seal = () => { sent.current = true; tx.run("done", `${TAG} done ${R.id} ${commit}`); };
-  useEffect(() => { if (finished && !sent.current && !tx.busy) seal(); }, [finished]); // eslint-disable-line react-hooks/exhaustive-deps
   const noun = MODE_INFO[R.mode].noun;
 
-  if (finished) return (
-    <div className="track-in">
-      <div className="five" aria-hidden="true">{riddles.map((r) => <span key={r.id} className="is-ok" />)}</div>
-      <h2 className="track-title">All five solved</h2>
-      <p className="muted">Your finish is one transaction: a hash of your answers and your address. Approve it in QoreX: its block decides your place.</p>
-      <p className="num small faint">sha256 {commit.slice(0, 12)}…{commit.slice(-8)}</p>
-      {tx.t.kind !== "done" || tx.t.phase === "idle" ? <div><button className="btn btn-primary" type="button" onClick={seal}>Seal my finish</button></div> : null}
-      <TxSteps tx={tx.t} kind="done" retry={tx.retry} extra="Your answers are saved on this device." />
-    </div>
-  );
+  if (finished) return <Seal R={R} me={me} answers={answers} tx={tx} lead="All five solved" bars={riddles.length} />;
   const r = riddles[i];
   const check = (e: React.FormEvent) => {
     e.preventDefault();
@@ -595,6 +607,117 @@ function Track({ R, me, riddles, now, tx }: { R: Race; me: Player; riddles: Ridd
         {!r.hint ? <span className="small faint">No hints in a sprint.</span> : hint ? <p className="small"><b>Hint.</b> {r.hint}</p> : <button className="btn btn-quiet btn-sm" type="button" onClick={() => setHint(true)}>Show a hint</button>}
         {wrong > 0 && <p className="msg msg-error"><span className="mark-err" aria-hidden="true">×</span><span>Not that one. Checked in your browser; nothing was sent.</span></p>}
       </div>
+    </div>
+  );
+}
+
+/** The finish: one transaction carrying a hash of your answers and your address. Sent as soon as you're done. */
+function Seal({ R, me, answers, tx, lead, bars }: { R: Race; me: Player; answers: string[]; tx: ReturnType<typeof useTx>; lead: string; bars: number }) {
+  const commit = commitment(R.id, me.address, answers);
+  const sent = useRef(false);
+  const seal = () => { sent.current = true; tx.run("done", `${TAG} done ${R.id} ${commit}`); };
+  useEffect(() => { if (!sent.current && !tx.busy) seal(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="track-in">
+      <div className="five" aria-hidden="true" style={{ gridTemplateColumns: `repeat(${bars}, minmax(0, 1fr))` }}>{Array.from({ length: bars }, (_, k) => <span key={k} className="is-ok" />)}</div>
+      <h2 className="track-title">{lead}</h2>
+      <p className="muted">Your finish is one transaction: a hash of your answers and your address. Approve it in QoreX: its block decides your place.</p>
+      <p className="num small faint">sha256 {commit.slice(0, 12)}…{commit.slice(-8)}</p>
+      {tx.t.kind !== "done" || tx.t.phase === "idle" ? <div><button className="btn btn-primary" type="button" onClick={seal}>Seal my finish</button></div> : null}
+      <TxSteps tx={tx.t} kind="done" retry={tx.retry} extra="Your answers are saved on this device." />
+    </div>
+  );
+}
+
+type Row = { g: string; marks: string };
+const KEYS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+
+/** Word guess: three hidden words. The server marks each guess; the answers never reach this page. */
+function WordTrack({ R, me, riddles, now, tx }: { R: Race; me: Player; riddles: Riddle[]; now: number; tx: ReturnType<typeof useTx> }) {
+  const key = `pf:progress:${R.id}:${me.address}`, rowsKey = `pf:rows:${R.id}:${me.address}`;
+  const [answers, setAnswers] = useState<string[]>(() => JSON.parse(store.get(key, "[]")));
+  const [rows, setRows] = useState<Row[]>(() => JSON.parse(store.get(rowsKey, "[]")));
+  const [guess, setGuess] = useState("");
+  const [msg, setMsg] = useState("");
+  const [nudge, setNudge] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const i = answers.length, n = R.opt;
+  useEffect(() => { store.set(key, JSON.stringify(answers)); }, [answers, key]);
+  useEffect(() => { store.set(rowsKey, JSON.stringify(rows)); }, [rows, rowsKey]);
+  useEffect(() => { input.current?.focus(); }, [i]);
+  if (i >= riddles.length) return <Seal R={R} me={me} answers={answers} tx={tx} lead="All three words cracked" bars={riddles.length} />;
+  const letters: Record<string, string> = {};
+  for (const r of rows) [...r.g].forEach((ch, k) => { const m = r.marks[k]; if (m === "g" || (m === "y" && letters[ch] !== "g") || !letters[ch]) letters[ch] = m; });
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const g = norm(guess);
+    if (g.length !== n) { setMsg(`${n} letters, please.`); setNudge((x) => x + 1); return; }
+    setBusy(true); setMsg("");
+    try {
+      const r = await fetch(`/api/guess?race=${R.id}&go=${R.go!.hash}&i=${i}&g=${g}`);
+      const j = await r.json();
+      if (!r.ok) { setMsg(j.error ?? "Couldn't check that guess."); return; }
+      if (!j.ok) { setMsg(`${j.why}.`); setNudge((x) => x + 1); return; }
+      setGuess("");
+      if (j.marks === "g".repeat(n) && riddles[i].hashes.includes(answerHash(R.id, riddles[i].id, g))) { setRows([]); setAnswers([...answers, g]); setMsg(""); }
+      else setRows([...rows, { g, marks: j.marks }]);
+    } catch { setMsg("Couldn't reach the server. Try again."); } finally { setBusy(false); input.current?.focus(); }
+  };
+  const shown = rows.slice(-6);
+  return (
+    <div className="track-in">
+      <div className="five" aria-hidden="true" style={{ gridTemplateColumns: `repeat(${riddles.length}, minmax(0, 1fr))` }}>{riddles.map((x, k) => <span key={x.id} className={k < i ? "is-ok" : k === i ? "is-now" : ""} />)}</div>
+      <p className="small muted">Word {i + 1} of {riddles.length} · {n} letters · {rows.length} guess{rows.length === 1 ? "" : "es"} · <span className="num">{fmt(Math.max(0, now - R.startAt!))}</span></p>
+      <div className="wg" style={{ ["--n" as any]: n }} role="list" aria-label="Your guesses">
+        {shown.map((r, k) => <div key={rows.length - shown.length + k} className="wg-row rise" role="listitem" aria-label={`${r.g}: ${[...r.marks].map((m, j) => `${r.g[j]} ${m === "g" ? "right spot" : m === "y" ? "wrong spot" : "not in it"}`).join(", ")}`}>{[...r.g].map((ch, j) => <span key={j} className={`wg-t ${r.marks[j]}`}>{ch}</span>)}</div>)}
+        <div className="wg-row" aria-hidden="true">{Array.from({ length: n }, (_, j) => <span key={j} className="wg-t cur">{norm(guess)[j] ?? ""}</span>)}</div>
+      </div>
+      <form className="answer" onSubmit={submit}>
+        <label className="vh" htmlFor="r-ans">Your guess</label>
+        <input id="r-ans" ref={input} key={`n${nudge}`} className={`input input-lg input-mono ${nudge ? "nudge" : ""}`} value={guess} onChange={(e) => setGuess(e.target.value.replace(/[^a-z]/gi, "").slice(0, n))} placeholder={`a ${n}-letter word`} autoComplete="off" autoCapitalize="off" spellCheck={false} enterKeyHint="go" aria-describedby="r-msg" autoFocus maxLength={n} />
+        <button className="btn btn-primary" type="submit" disabled={busy} aria-busy={busy}>Guess</button>
+      </form>
+      <div className="kb" aria-hidden="true">{KEYS.map((row) => <div key={row}>{[...row].map((ch) => <span key={ch} className={`kb-k ${letters[ch] ?? ""}`}>{ch}</span>)}</div>)}</div>
+      <div className="row-between" id="r-msg" aria-live="polite">
+        <p className="micro faint"><span className="wg-t g sm">a</span> right spot <span className="wg-t y sm">b</span> wrong spot <span className="wg-t x sm">c</span> not in the word</p>
+        {msg && <p className="msg msg-error"><span className="mark-err" aria-hidden="true">×</span><span>{msg}</span></p>}
+      </div>
+    </div>
+  );
+}
+
+/** Block puzzle: the start hash scrambles one board for everyone. Slide tiles into order; your moves are your answer. */
+function SlideTrack({ R, me, now, tx }: { R: Race; me: Player; now: number; tx: ReturnType<typeof useTx> }) {
+  const n = R.opt, start = useMemo(() => scramble(R.go!.hash, n).board, [R.go, n]);
+  const key = `pf:moves:${R.id}:${me.address}`;
+  const [moves, setMoves] = useState(() => store.get(key, ""));
+  const board = useMemo(() => { let b = start; for (const d of moves) b = slide(b, n, d as Dir) ?? b; return b; }, [start, moves, n]);
+  useEffect(() => { store.set(key, moves); }, [moves, key]);
+  const done = board.join(",") === solved(n).join(",");
+  const answers = done ? [encodeMoves(moves)] : [];
+  useEffect(() => { if (done) store.set(`pf:progress:${R.id}:${me.address}`, JSON.stringify(answers)); }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
+  const go = useCallback((d: Dir) => { if (slide(board, n, d)) setMoves((m) => m + d); }, [board, n]);
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => { const d = ({ ArrowUp: "U", ArrowDown: "D", ArrowLeft: "L", ArrowRight: "R" } as Record<string, Dir>)[e.key]; if (d && !done) { e.preventDefault(); go(d); } };
+    addEventListener("keydown", f); return () => removeEventListener("keydown", f);
+  }, [go, done]);
+  if (done) return <Seal R={R} me={me} answers={answers} tx={tx} lead={`Solved in ${moves.length} moves`} bars={1} />;
+  const gap = board.indexOf(0);
+  const dirFor = (t: number): Dir | null => (t === gap + n ? "U" : t === gap - n ? "D" : t === gap + 1 && t % n !== 0 ? "L" : t === gap - 1 && gap % n !== 0 ? "R" : null);
+  const inPlace = board.filter((v, k) => v && v === k + 1).length;
+  return (
+    <div className="track-in">
+      <p className="small muted">Board {n} × {n} · {moves.length} moves · {inPlace} of {n * n - 1} in place · <span className="num">{fmt(Math.max(0, now - R.startAt!))}</span></p>
+      <div className="sb" style={{ ["--n" as any]: n }} role="grid" aria-label={`Sliding board, ${n} by ${n}`}>
+        {board.map((v, t) => {
+          const d = dirFor(t);
+          return v ? <button key={v} type="button" className={`sb-t ${v === t + 1 ? "ok" : ""}`} style={{ gridRow: Math.floor(t / n) + 1, gridColumn: (t % n) + 1 }} disabled={!d} onClick={() => d && go(d)} aria-label={`Tile ${v}${d ? ", can slide" : ""}`}>{v}</button>
+            : <span key="gap" className="sb-gap" style={{ gridRow: Math.floor(t / n) + 1, gridColumn: (t % n) + 1 }} aria-hidden="true" />;
+        })}
+      </div>
+      <div className="row-between"><p className="small muted">Tap a tile next to the gap, or use the arrow keys. Put them in order, 1 to {n * n - 1}, gap last.</p>
+        {moves && <button className="btn btn-quiet btn-sm" type="button" onClick={() => setMoves((m) => m.slice(0, -1))}>Undo</button>}</div>
     </div>
   );
 }

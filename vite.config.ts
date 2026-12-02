@@ -12,6 +12,8 @@ function api(): Plugin {
         const h = await server.ssrLoadModule("/server/handlers.ts");
         const r = u.pathname === "/api/riddles"
           ? await h.handleRiddles(u.searchParams.get("race") ?? "", u.searchParams.get("go") ?? "")
+          : u.pathname === "/api/guess"
+            ? await h.handleGuess(u.searchParams.get("race") ?? "", u.searchParams.get("go") ?? "", u.searchParams.get("i") ?? "", u.searchParams.get("g") ?? "")
           : u.pathname === "/api/bots" && req.method === "POST"
             ? await h.handleBots(u.searchParams.get("race") ?? "", u.searchParams.get("action") ?? "")
             : { status: 404, body: "not found" };
