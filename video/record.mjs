@@ -125,28 +125,28 @@ await ov("wallet", true);
 
 // host
 await cap("Four modes", "Riddles, scrambled words, math sprints or emoji. The host picks one.", 200);
-for (const m of ["Unscramble", "Math sprint", "Emoji", "Riddles"]) { await click(page.getByRole("radio", { name: new RegExp(`^${m}`) }), 380); await wait(500); }
+for (const m of ["Unscramble", "Math sprint", "Emoji", "Riddles"]) { await click(page.getByRole("radio", { name: m, exact: true }), 380); await wait(500); }
 await cap("Host a race", "Pick a name and host a race. Every move is a hybrid-signed transaction.", 300);
 await click(page.getByLabel("Your name"), 600); await page.keyboard.type("ada", { delay: 110 });
-await click(page.getByRole("button", { name: "Host a race" }));
+await click(page.getByRole("button", { name: "Host a race" }).first());
 await compressed(page.waitForURL(/#\/r\/[0-9a-f]{8}/, { timeout: 120000 }).then(() => page.getByText("You're the host").waitFor({ timeout: 60000 })), 1200);
 const id = page.url().split("/r/")[1];
-await aim(page.locator(".board").first(), 700);
+await aim(page.locator(".strip").first(), 700);
 await cap("The lobby", "The race is a mailbox on chain. Share the link, and each player joins with one transaction.", 600);
 await cap("Add bots", "Racing alone? Add two bots. Their moves are hybrid-signed too.");
 await click(page.getByRole("button", { name: "Add two bots" }));
-await compressed(page.waitForFunction(() => document.querySelectorAll(".board li").length >= 3, null, { timeout: 180000 }), 1200);
+await compressed(page.waitForFunction(() => document.querySelectorAll(".lane").length >= 3, null, { timeout: 180000 }), 1200);
 
 // start
 await cap("The start", "The start transaction's hash picks five riddles nobody has seen, not even the host.");
-await click(page.getByRole("button", { name: "Start the race" }));
-await compressed(page.locator(".countdown").waitFor({ timeout: 90000 }), 900);
+await click(page.getByRole("button", { name: "Start the race" }).first()); await wait(700); await click(page.getByRole("dialog").getByRole("button", { name: "Start the race" }), 450);
+await compressed(page.locator(".count-n").waitFor({ timeout: 90000 }), 900);
 await cap("Same block, every screen", "Every screen counts down from the start block.");
-await page.locator(".riddle").waitFor({ timeout: 60000 });
+await page.locator(".puzzle").waitFor({ timeout: 60000 });
 
 // race
 for (let k = 0; k < 5; k++) {
-  const text = await page.locator(".riddle").innerText();
+  const text = await page.locator(".puzzle").innerText();
   const item = bank.riddles.find((x) => x.text === text);
   const input = page.getByLabel("Your answer");
   if (k === 0) {
@@ -157,20 +157,20 @@ for (let k = 0; k < 5; k++) {
   await input.click(); await page.keyboard.type(item.answers[0], { delay: 85 }); await page.keyboard.press("Enter"); await wait(450);
 }
 await cap("The finish", "Solve all five, and one transaction seals your finish: a hash of your answers and your address. Nobody can read it, or copy it.");
-await compressed(page.locator(".done-card .big").filter({ hasText: /You finished/ }).waitFor({ timeout: 120000 }), 1200);
-await aim(page.locator(".board").first(), 700);
+await compressed(page.locator(".place").waitFor({ timeout: 120000 }), 1200);
+await aim(page.locator(".strip").first(), 700);
 await cap("Photo finish", "The board reads the chain. Places are block order, not anyone's clock.", 600);
 
 // the bots come in
-await compressed(page.waitForFunction(() => document.querySelectorAll(".board li.fin").length >= 2, null, { timeout: 240000 }), 600);
+await compressed(page.waitForFunction(() => document.querySelectorAll(".lane.is-fin").length >= 2, null, { timeout: 240000 }), 600);
 await cap("Live", "A bot crosses the line, and every screen sees it a block later.", 1200);
 await compressed(page.getByRole("button", { name: /Show my answers/ }).waitFor({ timeout: 300000 }), 600);
 
 // results
 await cap("Results", "The race is over, so answers can open. Every screen checks them against the sealed finishes.");
 await click(page.getByRole("button", { name: /Show my answers/ }));
-await compressed(page.waitForFunction(() => document.querySelectorAll(".board .ok").length >= 3, null, { timeout: 240000 }), 900);
-await aim(page.locator(".board").first(), 700);
+await compressed(page.waitForFunction(() => document.querySelectorAll(".lane-t2 .mark-ok").length >= 3, null, { timeout: 240000 }), 900);
+await aim(page.locator(".strip").first(), 700);
 await cap("Every place checks", "Three finishers, three sealed finishes, every answer checked, every move ML-DSA-87 signed.", 1800);
 await ov("caption", null); await quiet();
 await ov("wallet", false);

@@ -1,0 +1,65 @@
+/* Page layout from the Slit-scan race and landing screens. */
+html, body { margin: 0; background: var(--paper); }
+#root { min-height: 100vh; }
+
+
+.rx{min-height:100vh;display:flex;flex-direction:column}.rx .pf-app{flex:1;display:flex;flex-direction:column}
+.rx-top{display:flex;align-items:center;gap:12px;height:64px;padding:0 24px}.rx-brand{display:flex;align-items:center;gap:10px;font-weight:650;letter-spacing:-.01em;text-decoration:none;min-height:44px}
+.mark{width:18px;height:18px;border-radius:5px;background:linear-gradient(90deg,#151514 0 56%,#F6F6F3 56% 68%,#151514 68%)}
+.rx-main{width:100%;max-width:1120px;margin:0 auto;padding:24px 24px 64px;display:grid;gap:40px;flex:1;align-content:start}
+.rx-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px 24px;flex-wrap:wrap}.rx-h1{font-size:40px;line-height:44px;font-weight:650;letter-spacing:-.03em}
+.rx-clock{display:grid;justify-items:end;gap:2px}.rx-time{font-size:40px;line-height:44px;font-weight:500;letter-spacing:-.03em}
+.track{max-width:760px;width:100%;background:#FFFFFF;border-radius:16px;box-shadow:0 1px 2px rgba(21,21,20,.06),0 0 0 1px rgba(21,21,20,.05);padding:32px}
+.track-in{display:grid;gap:20px}.track-title{font-size:28px;line-height:36px;font-weight:600;letter-spacing:-.02em;text-wrap:pretty}
+.puzzle{font-size:28px;line-height:36px;font-weight:600;letter-spacing:-.02em;min-height:72px;text-wrap:pretty}
+.answer{display:flex;gap:8px}.answer .input{padding-right:16px}.answer .btn{height:56px;flex:none}
+.count-n{font-size:160px;line-height:1;font-weight:500;letter-spacing:-.06em}.place{font-size:88px;line-height:88px;font-weight:500;letter-spacing:-.05em}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row-between{display:flex;gap:12px 24px;flex-wrap:wrap;justify-content:space-between;align-items:center;min-height:36px}
+.board{display:grid;gap:16px}.board-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
+.strip-race .lane,.strip-race .strip-axis{grid-template-columns:200px minmax(0,1fr) 220px}.strip-body{position:relative}.sweep-col{position:absolute;top:0;bottom:0;left:216px;right:236px;pointer-events:none}.sweep.is-static{transition:none}
+.axis-t.first{transform:none}.axis-t.last{transform:translateX(-100%)}.lane-t2{display:flex;gap:6px;align-items:center}
+.pz-list{margin:0;padding:0;list-style:none;display:grid}.pz-list li{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:12px;padding:10px 0;border-top:1px solid #DCDCD6;font-size:15px;line-height:22px}
+.pz-details summary{cursor:pointer;font-weight:500;min-height:44px;display:flex;align-items:center}
+.kv{display:grid;grid-template-columns:80px minmax(0,1fr);gap:8px 16px;margin:0}.kv dt{color:#62625C}.kv dd{margin:0;overflow-wrap:anywhere}
+.rx-foot{text-align:center;padding:24px 16px}
+@container app (max-width: 720px){.rx-top{padding:0 16px;gap:8px}.rx-net,.rx-cmd-l{display:none}.rx-main{padding:12px 16px 48px;gap:28px}.rx-h1,.rx-time{font-size:32px;line-height:36px}.track{padding:20px}.puzzle,.track-title{font-size:22px;line-height:28px;min-height:0}.count-n{font-size:120px}.place{font-size:64px;line-height:64px}.strip-race .lane,.strip-race .strip-axis{grid-template-columns:96px minmax(0,1fr)}.strip-race .strip-axis>span:last-child{display:none}.lane-tail{grid-column:1/-1;justify-items:start;text-align:left;padding:0 0 10px}.sweep-col{left:112px;right:0}.lane-tag{display:none}.answer .kbd{display:none}.rx-clock{justify-items:start}}
+
+/* Landing */
+.ld-hero { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 48px 64px; align-items: start; }
+.ld-h1 { font-size: 88px; line-height: 88px; font-weight: 650; letter-spacing: -.045em; }
+.ld-h1 em { font-style: normal; color: var(--ink-3); }
+.ld-lede { font-size: 18px; line-height: 28px; color: var(--ink-2); max-width: 34em; }
+.ld-card { background: var(--surface); border-radius: var(--r-4); box-shadow: var(--e-1); padding: 28px; display: grid; gap: 20px; }
+.ld-sec { display: grid; gap: 24px; border-top: 1px solid var(--rule); padding-top: 32px; }
+.ld-sec h2 { font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -.02em; }
+.ld-steps { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; }
+.ld-steps li { display: grid; gap: 8px; align-content: start; }
+.ld-steps code, .memo { font-family: var(--mono); font-size: 12px; line-height: 16px; background: var(--sunk); color: var(--ink-2); padding: 4px 8px; border-radius: var(--r-1); width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
+.ld-modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.ld-mode { background: var(--surface); border-radius: var(--r-3); box-shadow: var(--e-1); padding: 20px; display: grid; gap: 8px; align-content: start; }
+.ld-mode .ex { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.01em; }
+.ld-limits { margin: 0; padding-left: 20px; display: grid; gap: 10px; color: var(--ink-2); max-width: 52em; }
+.ld-end { display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap; border-top: 1px solid var(--rule); padding-top: 40px; }
+.ld-end p { font-size: 40px; line-height: 44px; font-weight: 650; letter-spacing: -.03em; }
+.mode-blurb { min-height: 20px; }
+.moves { margin: 0; padding: 0; list-style: none; display: grid; }
+.moves li { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 4px 12px; padding: 12px 0; border-top: 1px solid var(--rule); font-size: 14px; line-height: 20px; }
+.moves .k { font-family: var(--mono); font-weight: 500; }
+.ign li { grid-template-columns: minmax(0, 1fr); }
+@container app (max-width: 900px) {
+  .ld-hero { grid-template-columns: minmax(0, 1fr); }
+  .ld-h1 { font-size: 56px; line-height: 56px; }
+  .ld-steps, .ld-modes { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+@container app (max-width: 560px) {
+  .ld-h1 { font-size: 44px; line-height: 46px; }
+  .ld-steps, .ld-modes { grid-template-columns: minmax(0, 1fr); }
+  .ld-end p { font-size: 28px; line-height: 32px; }
+  .seg { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
+}
+
+.axis-b { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 6px; align-self: start; }
+@container app (max-width: 720px) {
+  .strip-axis .axis-t:nth-child(2), .strip-axis .axis-t:nth-child(4) { display: none; }
+  .axis-b { font-size: 11px; }
+}

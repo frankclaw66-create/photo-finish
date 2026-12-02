@@ -35,3 +35,14 @@ export async function move(address: string, race: string, memo: string, onSubmit
   onSubmitted?.();
   return { txHash: res.txHash, height: await waitForTx(res.txHash) };
 }
+
+/** A failed move, as the transaction steps show it: a title, a sentence, and whether it got past the wallet. */
+export function explain(e: unknown, submitted: boolean): { title: string; body: string; from: boolean } {
+  const t = String((e as any)?.message ?? e);
+  if (/does not match the active network|qorechain-vladi/i.test(t)) return { title: "QoreX is on mainnet.", body: "In QoreX: Settings → developer mode → Testnet (diana), then try again. Nothing was signed.", from: false };
+  if (/4001|reject|denied|declin/i.test(t)) return { title: "You declined it in QoreX.", body: "Nothing was sent.", from: false };
+  if (/insufficient|no QOR|account .* not found|does not exist/i.test(t)) return { title: "No QOR for fees.", body: "This account needs a little testnet QOR. Get some at dashboard.qorechain.io/faucet, then try again.", from: false };
+  if (/committed in time/i.test(t)) return { title: "Not seen in a block yet.", body: "It was submitted but hasn't shown up in a block. It may still land; the board will show it if it does.", from: true };
+  if (/isn't in this browser|went away/i.test(t)) return { title: "QoreX isn't here.", body: "Open this page in the QoreX app's browser, on testnet.", from: false };
+  return { title: "That didn't go through.", body: t.replace(/\s+/g, " ").slice(0, 200), from: submitted };
+}

@@ -40,16 +40,16 @@ await page.goto(BASE); await page.waitForSelector("h1");
 const MODE = process.argv[2] ?? "riddles";
 const MODE_NAME: Record<string, string> = { riddles: "Riddles", unscramble: "Unscramble", math: "Math sprint", emoji: "Emoji" };
 await page.getByLabel("Your name").fill("tester");
-await page.getByRole("radio", { name: new RegExp(`^${MODE_NAME[MODE]}`) }).click();
-await page.getByRole("button", { name: "Host a race" }).click();
+await page.getByRole("radio", { name: MODE_NAME[MODE], exact: true }).click();
+await page.getByRole("button", { name: "Host a race" }).first().click();
 await page.waitForURL(/#\/r\/[0-9a-f]{8}/, { timeout: 90_000 });
 const id = page.url().split("/r/")[1]; lap(`race ${id} open`);
 await page.getByText("You're the host").waitFor({ timeout: 30_000 });
 await page.getByRole("button", { name: "Add two bots" }).click();
-await page.waitForFunction(() => document.querySelectorAll(".board li").length >= 3, null, { timeout: 120_000 }); lap("bots joined");
-await page.getByRole("button", { name: "Start the race" }).click();
-await page.locator(".countdown").waitFor({ timeout: 60_000 }); lap("countdown");
-await page.locator(".riddle").waitFor({ timeout: 60_000 }); lap("racing");
+await page.waitForFunction(() => document.querySelectorAll(".lane").length >= 3, null, { timeout: 120_000 }); lap("bots joined");
+await page.getByRole("button", { name: "Start the race" }).first().click(); await page.getByRole("dialog").getByRole("button", { name: "Start the race" }).click();
+await page.locator(".count-n").waitFor({ timeout: 60_000 }); lap("countdown");
+await page.locator(".puzzle").waitFor({ timeout: 60_000 }); lap("racing");
 const B = JSON.parse(readFileSync(new URL("../server/bank.json", import.meta.url), "utf8"));
 const solve = (text: string): string => {
   if (MODE === "math") { const [x, op1, y, op2, z] = text.replace(" = ?", "").split(" "); const n = (v: string) => Number(v);
@@ -59,20 +59,20 @@ const solve = (text: string): string => {
   return (MODE === "emoji" ? B.emoji : B.riddles).find((x: any) => x.text === text).answers[0];
 };
 for (let k = 0; k < 5; k++) {
-  const text = await page.locator(".riddle").innerText();
+  const text = await page.locator(".puzzle").innerText();
   if (k === 0) { await page.getByLabel("Your answer").fill("123456 wrong"); await page.getByRole("button", { name: "Check" }).click(); await page.waitForTimeout(400); }
   const ans = solve(text); if (k === 0) console.log(`first puzzle: ${text.replace(/\s+/g, " ")} -> ${ans}`);
   await page.getByLabel("Your answer").fill(ans); await page.getByRole("button", { name: "Check" }).click();
   await page.waitForTimeout(500);
 }
 lap("solved all five");
-await page.locator(".done-card .big").filter({ hasText: /You finished/ }).waitFor({ timeout: 90_000 }); lap(await page.locator(".done-card .big").innerText());
-console.log("board while racing:", (await page.locator(".board li").allInnerTexts()).map((t) => t.replace(/\s+/g, " ")).join(" | "));
+await page.locator(".place").waitFor({ timeout: 90_000 }); lap("You finished " + await page.locator(".place").innerText());
+console.log("board while racing:", (await page.locator(".lane").allInnerTexts()).map((t) => t.replace(/\s+/g, " ")).join(" | "));
 await page.getByRole("button", { name: /Show my answers/ }).waitFor({ timeout: 240_000 }); lap("race ended");
 await page.getByRole("button", { name: /Show my answers/ }).click();
-await page.waitForFunction(() => document.querySelectorAll(".board .ok").length >= 3, null, { timeout: 180_000 }); lap("all answers check");
-console.log("final board:", (await page.locator(".board li").allInnerTexts()).map((t) => t.replace(/\s+/g, " ")).join(" | "));
-console.log("headline:", await page.locator(".card .big").first().innerText());
+await page.waitForFunction(() => document.querySelectorAll(".lane-t2 .mark-ok").length >= 3, null, { timeout: 180_000 }); lap("all answers check");
+console.log("final board:", (await page.locator(".lane").allInnerTexts()).map((t) => t.replace(/\s+/g, " ")).join(" | "));
+console.log("headline:", await page.locator(".track-title").first().innerText());
 console.log(`race ${BASE}#/r/${id}`);
 await browser.close();
 void bank; void norm;

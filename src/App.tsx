@@ -1,26 +1,32 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// Photo Finish, in the Slit-scan design: the board is a photo-finish strip (time runs left to right from the
+// start block, one lane per player), and the one accent, vermilion, marks only what is in a block.
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createClient } from "@qorechain/sdk";
-import { REST, TAG, fetchEntries, newRaceId, short, txUrl, type Entry } from "./lib/chain";
-import { COUNTDOWN_MS, LIMIT_MS, MAX_PLAYERS, MODES, MODE_INFO, RIDDLES_PER_RACE, answerHash, cleanNick, commitment, fold, norm, standings, type Mode, type Player, type Race, type Riddle } from "./lib/race";
-import { connect, friendly, hasQorex, move } from "./lib/qorex";
+import { REST, TAG, fetchEntries, mailbox, newRaceId, short, txUrl, type Entry } from "./lib/chain";
+import { LIMIT_MS, MAX_PLAYERS, MODES, MODE_INFO, RIDDLES_PER_RACE, answerHash, cleanNick, commitment, fold, norm, standings, type Mode, type Player, type Race, type Riddle } from "./lib/race";
+import { connect, explain, hasQorex, move } from "./lib/qorex";
 
 // ---------- small helpers ----------
 const store = {
   get: (k: string, d = "") => { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
-const fmt = (ms?: number) => (ms == null ? "" : `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}.${Math.floor((ms % 1000) / 100)}`);
+const fmt = (ms?: number) => (ms == null ? "" : `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}`);
 const place = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th"}`;
 const isBot = (p: Player) => /-bot$/i.test(p.nick);
+const DEMO_RACE = "39c1aea9"; // a real race on testnet, replayed on the landing page
+
+const Check = () => <svg className="ic" viewBox="0 0 16 16" aria-hidden="true" style={{ width: 10, height: 10 }}><path d="M3.5 8.5l3 3 6-7" /></svg>;
+const Close = () => <svg className="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>;
 
 function useRoute() {
   const read = () => { const m = location.hash.match(/^#\/r\/([0-9a-f]{8})/); return m ? m[1] : null; };
   const [race, setRace] = useState(read);
-  useEffect(() => { const f = () => setRace(read()); addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
+  useEffect(() => { const f = () => { setRace(read()); scrollTo(0, 0); }; addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
   return race;
 }
 
-/** The chain's clock, roughly: how far the latest block's time is from this device's clock. */
+/** The chain's clock, roughly: the latest block's time against this device's clock. Ticks every 100 ms. */
 function useChainClock() {
   const [offset, setOffset] = useState(0);
   useEffect(() => {
@@ -33,18 +39,64 @@ function useChainClock() {
   return Date.now() + offset;
 }
 
-// ---------- wallet ----------
-function useWallet() {
+// ---------- wallet and the transaction lifecycle ----------
+type Wallet = { address: string; connect: () => Promise<string | null>; ensure: () => Promise<string>; err: string };
+function useWallet(): Wallet {
   const [address, setAddress] = useState(store.get("pf:address"));
   const [err, setErr] = useState("");
   const doConnect = useCallback(async () => {
     setErr("");
-    try { const a = await connect(); setAddress(a); store.set("pf:address", a); return a; } catch (e) { setErr(friendly(e)); return null; }
+    try { const a = await connect(); setAddress(a); store.set("pf:address", a); return a; } catch (e) { const x = explain(e, false); setErr(`${x.title} ${x.body}`); return null; }
   }, []);
-  return { address, connect: doConnect, err, setErr };
+  /** Connect if needed and return the address; throws, so the transaction steps can explain why. */
+  const ensure = useCallback(async () => { if (address) return address; const a = await connect(); setAddress(a); store.set("pf:address", a); return a; }, [address]);
+  return { address, connect: doConnect, ensure, err };
+}
+
+type TxState = { kind: string; phase: "idle" | "confirm" | "submitted" | "block" | "error"; block?: number; title?: string; body?: string; from?: boolean };
+function useTx(wallet: Wallet, race: string, after?: () => void) {
+  const [t, setT] = useState<TxState>({ kind: "", phase: "idle" });
+  const last = useRef<{ kind: string; memo: string; race: string } | null>(null);
+  const run = useCallback(async (kind: string, memo: string, raceId = race) => {
+    last.current = { kind, memo, race: raceId };
+    let a: string;
+    try { a = await wallet.ensure(); } catch (e) { setT({ kind, phase: "error", ...explain(e, false) }); return null; }
+    setT({ kind, phase: "confirm" });
+    let submitted = false;
+    try {
+      const r = await move(a, raceId, memo, () => { submitted = true; setT({ kind, phase: "submitted" }); });
+      setT({ kind, phase: "block", block: r.height }); after?.(); return r;
+    } catch (e) { setT({ kind, phase: "error", ...explain(e, submitted) }); return null; }
+  }, [wallet, race, after]);
+  const retry = useCallback(() => { if (last.current) run(last.current.kind, last.current.memo, last.current.race); }, [run]);
+  const busy = t.phase === "confirm" || t.phase === "submitted";
+  return { t, run, retry, busy };
+}
+
+function TxSteps({ tx, kind, retry, extra }: { tx: TxState; kind: string; retry: () => void; extra?: string }) {
+  if (tx.kind !== kind || tx.phase === "idle") return null;
+  const p = tx.phase, from = p === "error" && tx.from;
+  const s1 = p === "confirm" ? "is-now" : p === "submitted" || p === "block" || from ? "is-done" : "";
+  const s2 = p === "submitted" ? "is-now" : p === "block" || from ? "is-done" : "";
+  return (
+    <div className="tx" aria-live="polite">
+      <ol className="tx-steps">
+        <li className={`tx-step ${s1}`}><span className="tx-bar" /><b>Confirm in QoreX</b><span className="sub">{p === "confirm" ? "Waiting for you in QoreX" : p === "error" && !tx.from ? "Not signed" : "Signed, hybrid ML-DSA-87"}</span></li>
+        <li className={`tx-step ${s2}`}><span className="tx-bar" /><b>Submitted</b><span className="sub">{p === "submitted" ? "Waiting for a block" : from ? "Not seen in a block" : p === "block" ? "Accepted" : ""}</span></li>
+        <li className={`tx-step ${p === "block" ? "is-block" : ""}`}><span className="tx-bar" /><b>In a block</b><span className="num">{p === "block" ? `block ${tx.block}` : ""}</span></li>
+      </ol>
+      {p === "error" && (
+        <div className="tx-error" role="alert"><span className="mark-err" aria-hidden="true">×</span>
+          <div className="grow"><b>{tx.title}</b><span className="muted">{tx.body}{extra ? ` ${extra}` : ""}</span></div>
+          <button className="btn btn-primary btn-sm" type="button" onClick={retry}>Try again</button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ---------- race data ----------
+type Load = "loading" | "ok" | "missing" | "error";
 function useRace(id: string) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [riddles, setRiddles] = useState<Riddle[] | null>(null);
@@ -58,107 +110,236 @@ function useRace(id: string) {
   useEffect(() => {
     if (!goHash || riddles) return;
     let stop = false;
-    const load = async () => {
+    (async () => {
       for (let i = 0; i < 20 && !stop; i++) {
         const r = await fetch(`/api/riddles?race=${id}&go=${goHash}`).catch(() => null);
         if (r?.ok) { setRiddles((await r.json()).riddles); return; }
         await new Promise((res) => setTimeout(res, 1500));
       }
-    };
-    load(); return () => { stop = true; };
+    })();
+    return () => { stop = true; };
   }, [id, goHash, riddles]);
-  return { R, riddles, err, refresh };
+  const load: Load = !entries ? (err ? "error" : "loading") : !R?.open ? "missing" : "ok";
+  return { R, riddles, err, refresh, load };
 }
 
-// ---------- pages ----------
-export function App() {
-  const race = useRoute();
-  const wallet = useWallet();
+// ---------- the photo: a slit-scan strip ----------
+/** Time at a block, from the moves seen: the latest move time at or before it. */
+const timeAt = (R: Race, block: number) => Math.max(...R.entries.filter((e) => e.height <= block).map((e) => e.time), R.go?.time ?? 0);
+const scaleFor = (ms: number) => [60000, 120000, 240000, 480000].find((v) => v >= ms * 1.08) || 480000;
+
+function Strip({ R, now, me, scrub, sweepTo }: { R: Race; now: number; me?: string; scrub?: number | null; sweepTo?: string | null }) {
+  const lobby = !R.go;
+  const order = standings(R);
+  const vis = (p: Player) => (p.done && (scrub == null || p.done.height <= scrub) ? p.done : null);
+  const showVis = (p: Player) => !!p.show && (scrub == null || p.show.height <= scrub);
+  const racing = !lobby && !R.ended && now >= (R.startAt ?? Infinity);
+  const ms = lobby ? 0 : Math.max(0, now - R.startAt!);
+  const endMs = Math.max(0, ...order.map((p) => p.ms ?? 0));
+  const S = scaleFor(lobby ? 0 : R.ended ? endMs : ms);
+  const pct = (x: number) => `${Math.max(0, Math.min(100, (x / S) * 100)).toFixed(2)}%`;
+  const scrubMs = scrub == null ? null : Math.max(0, timeAt(R, scrub) - R.startAt!);
+  const seen = order.filter((p) => vis(p));
+  const lanes = [...seen, ...R.players.filter((p) => !seen.includes(p))];
+  const runTo = R.ended ? (scrubMs ?? S) : ms;
+  const ticks = lobby ? [] : [0, 0.25, 0.5, 0.75, 1];
   return (
-    <div className="app">
-      <header className="top">
-        <a className="brand" href="#/"><span className="flag" aria-hidden="true" />Photo Finish</a>
-        <span className="net">diana testnet</span>
-        {wallet.address
-          ? <span className="who" title={wallet.address}><i />{short(wallet.address)}</span>
-          : <button className="btn ghost sm" onClick={wallet.connect}>Connect QoreX</button>}
-      </header>
-      {race ? <RacePage key={race} id={race} wallet={wallet} /> : <Home wallet={wallet} />}
-      <footer className="foot">Testnet only (qorechain-diana) · every move hybrid-signed with ML-DSA-87 · built with create-qorechain-dapp · <a href="https://github.com/frankclaw66-create/photo-finish" target="_blank" rel="noreferrer">source</a></footer>
+    <div className="strip strip-race">
+      <div className="strip-axis num"><span className="axis-b">{R.go ? <a className="in-block" href={txUrl(R.go.hash)} target="_blank" rel="noreferrer">start · block {R.go.height}</a> : null}</span><div className="axis">
+        {lobby && <span className="axis-t first" style={{ left: 0 }}>The clock starts at the start block</span>}
+        {ticks.map((f, i) => <span key={f} className={`axis-t ${i === 0 ? "first" : i === 4 ? "last" : ""}`} style={{ left: `${f * 100}%` }}>{fmt(S * f)}</span>)}
+      </div><span /></div>
+      <div className="strip-body">
+        {lanes.map((p) => {
+          const d = vis(p), sv = showVis(p);
+          const cls = `${d ? "is-fin" : ""} ${p.address === me ? "is-me" : ""} ${sv && p.verified === false ? "is-struck" : ""}`;
+          return (
+            <div key={p.address} className={`lane ${cls}`}>
+              <div className="lane-name"><span className="lane-place">{d ? seen.indexOf(p) + 1 : "–"}</span><span className="lane-who">{p.nick}</span><span className="lane-tag">{p.host ? "host" : isBot(p) ? "bot" : ""}</span></div>
+              <div className="lane-track">
+                {lobby ? <span className="lane-line is-ready" style={{ width: "100%" }} /> : <span className="lane-line" style={{ width: d ? pct(p.ms!) : pct(runTo) }} />}
+                {d && <span className="lane-mark" style={{ left: pct(p.ms!) }} />}
+                {racing && !d && <span className="lane-now" style={{ left: pct(runTo) }} />}
+              </div>
+              <div className="lane-tail">
+                <span className="num">{lobby ? "ready" : d ? <>{fmt(p.ms)} · <a className="in-block" href={txUrl(d.hash)} target="_blank" rel="noreferrer">block {d.height}</a></> : racing ? "racing" : scrub != null && p.done ? "not yet" : R.go && now < (R.startAt ?? 0) ? "on the line" : "didn't finish"}</span>
+                <span className="micro faint lane-t2">
+                  {d && sv && p.verified && <span className="mark-ok" style={{ margin: 0, width: 14, height: 14 }}><Check /></span>}
+                  {lobby || (!d && racing) ? <a href={txUrl(p.joined.hash)} target="_blank" rel="noreferrer">joined {p.joined.height}{p.joined.pq ? " · ML-DSA" : ""}</a>
+                    : d && sv ? (p.verified ? "answers check" : p.verified === false ? p.why ?? "doesn't match the sealed finish" : "answers shown")
+                    : d && R.ended ? "answers not shown yet" : d ? `sealed ${p.commit!.slice(0, 8)}…${d.pq ? " · ML-DSA" : ""}` : ""}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+        <div className="sweep-col" aria-hidden="true">
+          {sweepTo && <span className="sweep" style={{ left: sweepTo }} />}
+          {!lobby && S === LIMIT_MS && <span className="strip-limit" style={{ left: "100%" }} />}
+        </div>
+      </div>
     </div>
   );
 }
 
-function Home({ wallet }: { wallet: ReturnType<typeof useWallet> }) {
-  const [nick, setNick] = useState(store.get("pf:nick"));
-  const [code, setCode] = useState("");
-  const [busy, setBusy] = useState("");
-  const [mode, setMode] = useState<Mode>((store.get("pf:mode", "riddles") as Mode));
-  const host = async () => {
-    const n = cleanNick(nick); store.set("pf:nick", n); setNick(n);
-    const a = wallet.address || (await wallet.connect());
-    if (!a) return;
-    const id = newRaceId();
-    setBusy("Confirm in QoreX…");
-    try {
-      store.set("pf:mode", mode);
-      await move(a, id, `${TAG} open ${id} ${n} ${mode}`, () => setBusy("Opening the race on chain…"));
-      location.hash = `#/r/${id}`;
-    } catch (e) { wallet.setErr(friendly(e)); } finally { setBusy(""); }
-  };
+/** Replay by block: drag through the blocks to watch the finishes land. */
+function Replay({ R, value, onChange }: { R: Race; value: number; onChange: (n: number) => void }) {
+  const min = R.go!.height, max = R.entries.at(-1)!.height;
+  const seen = standings(R).filter((p) => p.done!.height <= value).length;
+  const fill = max > min ? ((value - min) / (max - min)) * 100 : 100;
   return (
-    <main className="home">
-      <section className="hero">
-        <p className="eyebrow">A puzzle race on QoreChain</p>
-        <h1>Five puzzles.<br /><em>The chain calls the photo finish.</em></h1>
-        <p className="lede">Race friends through five riddles, scrambled words, sums or emoji. Nobody, the host included, knows the puzzles until the start block. Your answers stay sealed while others are still racing, and the finishing order is the order of the blocks. No game server decides who won.</p>
-        <div className="card start">
-          <label>Your name<input value={nick} onChange={(e) => setNick(e.target.value)} placeholder="e.g. ada" maxLength={16} /></label>
-          <div className="modes" role="radiogroup" aria-label="Game mode">
-            {MODES.map((m) => <button key={m} type="button" role="radio" aria-checked={mode === m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}><b>{MODE_INFO[m].name}</b><span>{MODE_INFO[m].blurb}</span></button>)}
-          </div>
-          <button className="btn ink" onClick={host} disabled={!!busy}>{busy || "Host a race"}</button>
-          <div className="or"><span>or join with a code</span></div>
-          <div className="row">
-            <input value={code} onChange={(e) => setCode(e.target.value.trim().toLowerCase())} placeholder="race code, e.g. 3fa9c1d2" maxLength={8} />
-            <button className="btn ghost" disabled={!/^[0-9a-f]{8}$/.test(code)} onClick={() => { store.set("pf:nick", cleanNick(nick)); location.hash = `#/r/${code}`; }}>Join</button>
-          </div>
-          {wallet.err && <p className="err">{wallet.err}</p>}
-          {!hasQorex() && <p className="fine">Open this page in the QoreX app's browser, on testnet, to host or join. You can watch any race without a wallet.</p>}
+    <div className="field" style={{ paddingTop: 4 }}>
+      <label className="field-label" htmlFor="r-scrub"><span>Replay by block</span><span className="num in-block">block {value}</span></label>
+      <input id="r-scrub" className="slider" type="range" min={min} max={max} step={1} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-valuetext={`block ${value}`} style={{ ["--fill" as any]: `${fill}%` }} />
+      <p className="small muted" aria-live="polite">{value === min ? "The start block. Nobody has finished." : `${seen} of ${R.players.length} finished by block ${value}.`}</p>
+    </div>
+  );
+}
+
+// ---------- the app ----------
+export function App() {
+  const race = useRoute();
+  const wallet = useWallet();
+  return (
+    <div className="pf rx">
+      <div className="pf-app">
+        <header className="rx-top">
+          <a className="rx-brand" href="#/"><span className="mark" aria-hidden="true" />Photo Finish</a>
+          {race && <span className="chip num">{race}</span>}
+          <span className="rx-net small faint">diana testnet</span>
+          <span style={{ flex: 1 }} />
+          {wallet.address
+            ? <span className="chip num" title={wallet.address}><span className="dot" style={{ color: "var(--ink)" }} />{short(wallet.address)}</span>
+            : <button className="btn btn-quiet btn-sm" type="button" onClick={wallet.connect}>Connect QoreX</button>}
+        </header>
+        {race ? <RacePage key={race} id={race} wallet={wallet} /> : <Landing wallet={wallet} />}
+        <footer className="rx-foot micro faint">Testnet only (qorechain-diana) · every move hybrid-signed with ML-DSA-87 · built with create-qorechain-dapp · <a href="https://github.com/frankclaw66-create/photo-finish" target="_blank" rel="noreferrer">source</a></footer>
+      </div>
+    </div>
+  );
+}
+
+function ModeSeg({ mode, setMode }: { mode: Mode; setMode: (m: Mode) => void }) {
+  const i = MODES.indexOf(mode);
+  return (
+    <div className="field">
+      <span className="field-label" id="mode-l">Mode</span>
+      <div className="seg seg-lg" role="radiogroup" aria-labelledby="mode-l">
+        <span className="seg-ind" style={{ width: `calc((100% - 8px) / ${MODES.length})`, transform: `translateX(${i * 100}%)` }} />
+        {MODES.map((m) => <button key={m} type="button" role="radio" aria-checked={mode === m} className="seg-opt" onClick={() => setMode(m)}>{MODE_INFO[m].name}</button>)}
+      </div>
+      <p className="small muted mode-blurb">{MODE_INFO[mode].blurb}</p>
+    </div>
+  );
+}
+
+function Landing({ wallet }: { wallet: Wallet }) {
+  const [nick, setNick] = useState(store.get("pf:nick"));
+  const [mode, setMode] = useState<Mode>(store.get("pf:mode", "riddles") as Mode);
+  const [code, setCode] = useState("");
+  const [codeTouched, setCodeTouched] = useState(false);
+  const [opening, setOpening] = useState("");
+  const tx = useTx(wallet, opening || "00000000");
+  const host = async () => {
+    const n = cleanNick(nick); store.set("pf:nick", n); store.set("pf:mode", mode); setNick(n);
+    const id = newRaceId(); setOpening(id);
+    const r = await tx.run("open", `${TAG} open ${id} ${n} ${mode}`, id);
+    if (r) setTimeout(() => { location.hash = `#/r/${id}`; }, 700);
+  };
+  const codeOk = /^[0-9a-f]{8}$/.test(code);
+  const demo = useRace(DEMO_RACE);
+  const now = useChainClock();
+  const [scrub, setScrub] = useState<number | null>(null);
+  const D = demo.R;
+  const demoReady = !!(D?.go && D.ended);
+  const scrubV = scrub ?? (demoReady ? D!.entries.at(-1)!.height : 0);
+  return (
+    <main className="rx-main" style={{ gap: 64, paddingTop: 48 }}>
+      <section className="ld-hero">
+        <div style={{ display: "grid", gap: 20 }}>
+          <p className="small muted">A puzzle race on QoreChain</p>
+          <h1 className="ld-h1">Five puzzles. <em>The chain calls the photo finish.</em></h1>
+          <p className="ld-lede">Race friends through five riddles, scrambled words, sums or emoji. Nobody, the host included, knows the puzzles until the start block, and the finishing order is the order of the blocks.</p>
+        </div>
+        <div className="ld-card">
+          <div className="field"><label className="field-label" htmlFor="l-name">Your name</label>
+            <div className="control"><input id="l-name" className="input" value={nick} onChange={(e) => setNick(e.target.value)} placeholder="e.g. ada" maxLength={16} autoComplete="nickname" /></div></div>
+          <ModeSeg mode={mode} setMode={setMode} />
+          <button className="btn btn-primary btn-block" type="button" onClick={host} disabled={tx.busy} aria-busy={tx.busy}>Host a race</button>
+          <p className="micro faint">Opening a race is one hybrid-signed transaction. Alone? Add two bots in the lobby.</p>
+          <TxSteps tx={tx.t} kind="open" retry={tx.retry} />
+          {tx.t.phase === "block" && <p className="msg" role="status"><span className="mark-ok" aria-hidden="true"><Check /></span><span>Race <span className="num">{opening}</span> is open. Taking you to the lobby…</span></p>}
+          {!hasQorex() && <p className="small muted">Open this page in the QoreX app's browser, on testnet, to host or join. You can watch any race without a wallet.</p>}
+          <form className="field" style={{ borderTop: "1px solid var(--rule)", paddingTop: 20 }} onSubmit={(e) => { e.preventDefault(); setCodeTouched(true); if (codeOk) { store.set("pf:nick", cleanNick(nick)); location.hash = `#/r/${code}`; } }}>
+            <label className="field-label" htmlFor="l-code">Have a code?</label>
+            <div className="control" style={{ gap: 8 }}><input id="l-code" className="input input-mono" value={code} onChange={(e) => setCode(e.target.value.trim().toLowerCase())} onBlur={() => setCodeTouched(true)} placeholder="3fa9c1d2" maxLength={8} autoComplete="off" autoCapitalize="off" spellCheck={false} aria-invalid={codeTouched && !!code && !codeOk} style={{ paddingRight: 16 }} /><button className="btn btn-secondary" type="submit">Open</button></div>
+            {codeTouched && code && !codeOk && <p className="msg msg-error"><span className="mark-err" aria-hidden="true">×</span><span>A race code is 8 characters, 0–9 and a–f.</span></p>}
+          </form>
         </div>
       </section>
-      <section className="how">
-        <h2>How a race works</h2>
-        <ol>
-          <li><b>Host and share.</b> The host opens a race (one transaction) and shares the link. Players join with QoreX, each with a hybrid-signed transaction. Alone? Add two bots.</li>
-          <li><b>The start block picks the puzzles.</b> When the host starts, that transaction's hash picks five puzzles in the host's mode (riddles, scrambled words or emoji from banks nobody has seen, or sums made from the hash itself). Every screen counts down from the same block.</li>
-          <li><b>Race.</b> Each answer is checked in your browser. When you solve all five, one transaction seals your finish: a hash of your answers and your address. Nobody can read it, and nobody can copy it.</li>
-          <li><b>Photo finish.</b> Places are the block order of the finishes, not anyone's clock. After the race, everyone's answers open and every screen checks them.</li>
+
+      <section className="ld-sec" aria-labelledby="l-replay">
+        <div className="board-head"><div style={{ display: "grid", gap: 6 }}>
+          <h2 id="l-replay">Race <span className="num">{DEMO_RACE}</span>, as the chain saw it</h2>
+          <p className="muted">Every place is a block. Drag through the blocks to watch the finishes land. Nobody's clock was asked.</p></div>
+          <a className="btn btn-secondary btn-sm" href={`#/r/${DEMO_RACE}`}>Open the race</a></div>
+        {demoReady ? <><Strip R={D!} now={now} scrub={scrubV} /><Replay R={D!} value={scrubV} onChange={setScrub} /></>
+          : <div style={{ display: "grid" }}><span className="skel" style={{ height: 59, marginBottom: 1, opacity: .7 }} /><span className="skel" style={{ height: 59, marginBottom: 1, opacity: .5 }} /><span className="skel" style={{ height: 59, opacity: .3 }} /></div>}
+      </section>
+
+      <section className="ld-sec" aria-labelledby="l-how">
+        <div style={{ display: "grid", gap: 6 }}><h2 id="l-how">How a race works</h2><p className="muted" style={{ maxWidth: "48em" }}>No game server decides who won. Every move is a tiny transfer to the race's mailbox with a memo, and every screen reads them in block order with the same rules.</p></div>
+        <ol className="ld-steps">
+          <li><span className="num faint">1</span><b>Host and share.</b><span className="small muted">The host opens a race (one transaction) and shares the link. Players join with QoreX, each with a hybrid-signed transaction. Alone? Add two bots.</span><code>pf1 open &lt;race&gt; &lt;name&gt; &lt;mode&gt;</code><code>pf1 join &lt;race&gt; &lt;name&gt;</code></li>
+          <li><span className="num faint">2</span><b>The start block picks the puzzles.</b><span className="small muted">When the host starts, that transaction's hash picks five puzzles in the host's mode. Every screen counts down from the same block.</span><code>pf1 go &lt;race&gt;</code></li>
+          <li><span className="num faint">3</span><b>Race.</b><span className="small muted">Each answer is checked in your browser. When you solve all five, one transaction seals your finish: a hash of your answers and your address. Nobody can read it, and nobody can copy it.</span><code>pf1 done &lt;race&gt; &lt;commit&gt;</code></li>
+          <li><span className="num faint">4</span><b>Photo finish.</b><span className="small muted">Places are the block order of the finishes, not anyone's clock. After the race, everyone's answers open and every screen checks them.</span><code>pf1 show &lt;race&gt; &lt;answers&gt;</code></li>
         </ol>
+      </section>
+
+      <section className="ld-sec" aria-labelledby="l-modes">
+        <h2 id="l-modes">Four modes</h2>
+        <div className="ld-modes">
+          <div className="ld-mode"><b>Riddles</b><span className="ex">What has hands but can't clap?</span><span className="small muted">A server-side bank of 40, picked by the start hash.</span></div>
+          <div className="ld-mode"><b>Unscramble</b><span className="ex num">T B U Q I → QUBIT</span><span className="small muted">40 words, letters shuffled by the start hash.</span></div>
+          <div className="ld-mode"><b>Math sprint</b><span className="ex num">47 × 6 + 13</span><span className="small muted">Made from the start hash itself: no bank, nothing to leak.</span></div>
+          <div className="ld-mode"><b>Emoji</b><span className="ex">🧱⛓️ → BLOCKCHAIN</span><span className="small muted">A bank of 30 emoji pairs.</span></div>
+        </div>
+      </section>
+
+      <section className="ld-sec" aria-labelledby="l-lim">
+        <h2 id="l-lim">Limits, honestly</h2>
+        <ul className="ld-limits">
+          <li>Riddle answers are checked in the browser against salted hashes, so a determined player could brute-force a one-word answer instead of solving it. It would rarely be faster than thinking.</li>
+          <li>The countdown uses the start block's time and your device's clock. Places never do.</li>
+          <li>Over many races the bank's answers become public through shown answers. The bank is meant to grow.</li>
+          <li>The board updates per finish, not per riddle: a per-riddle transaction would mean a wallet prompt mid-race.</li>
+        </ul>
+      </section>
+
+      <section className="ld-end"><p>Five puzzles. One block decides.</p>
+        <div className="row"><a className="btn btn-secondary" href={`#/r/${DEMO_RACE}`}>Watch a race</a><button className="btn btn-primary" type="button" onClick={() => { scrollTo({ top: 0, behavior: "smooth" }); setTimeout(() => document.getElementById("l-name")?.focus(), 400); }}>Host a race</button></div>
       </section>
     </main>
   );
 }
 
-function RacePage({ id, wallet }: { id: string; wallet: ReturnType<typeof useWallet> }) {
-  const { R, riddles, err, refresh } = useRace(id);
+function RacePage({ id, wallet }: { id: string; wallet: Wallet }) {
+  const { R, riddles, err, refresh, load } = useRace(id);
   const now = useChainClock();
-  const [busy, setBusy] = useState("");
-  const [msg, setMsg] = useState("");
+  const tx = useTx(wallet, id, refresh);
   const me = R?.players.find((p) => p.address === wallet.address);
   const iAmHost = !!R && R.host === wallet.address;
-
-  const act = async (label: string, memo: string) => {
-    setMsg(""); const a = wallet.address || (await wallet.connect());
-    if (!a) return;
-    setBusy("Confirm in QoreX…");
-    try { await move(a, id, memo, () => setBusy(label)); await refresh(); } catch (e) { setMsg(friendly(e)); } finally { setBusy(""); }
-  };
+  const modal = useRef<HTMLDialogElement>(null);
+  const drawer = useRef<HTMLDialogElement>(null);
+  const [copied, setCopied] = useState(false);
+  const [scrub, setScrub] = useState<number | null>(null);
 
   // The host's screen drives the bots: they join on request, finish at their own pace, show answers after.
   const bots = R?.players.some(isBot);
   const botBusy = useRef(false);
   const [botMsg, setBotMsg] = useState("");
+  const [botsJoining, setBotsJoining] = useState(false);
   const botCall = useCallback(async (action: "join" | "tick") => {
     if (botBusy.current) return; botBusy.current = true;
     try {
@@ -167,7 +348,6 @@ function RacePage({ id, wallet }: { id: string; wallet: ReturnType<typeof useWal
       if (!r.ok && r.status !== 202) setBotMsg(j.error ?? `bots: ${r.status}`); else { setBotMsg(""); if (j.done?.length) refresh(); }
     } finally { botBusy.current = false; }
   }, [id, refresh]);
-  // One steady timer (the race refreshes every 1.5 s; restarting the timer on each refresh would starve it).
   const latest = useRef(R); latest.current = R;
   const hasGo = !!R?.go;
   useEffect(() => {
@@ -179,84 +359,192 @@ function RacePage({ id, wallet }: { id: string; wallet: ReturnType<typeof useWal
     return () => clearInterval(i);
   }, [iAmHost, bots, hasGo, botCall]);
 
-  if (!R) return <main className="race"><p className="fine">{err || "Reading the race from the chain…"}</p></main>;
-  if (!R.open) return <main className="race"><h1>Race {id}</h1><p className="fine">No race with this code on chain yet. If it was just opened, give it a few seconds.</p></main>;
+  // The sweep: when your finish lands while you watch, the reading line travels from the start block to your mark.
+  const [sweep, setSweep] = useState<string | null>(null);
+  const sweptRef = useRef(false);
+  const myDone = me?.done?.hash;
+  useEffect(() => {
+    if (!myDone || sweptRef.current || !R?.startAt) return;
+    sweptRef.current = true;
+    setSweep("0%");
+    const S = scaleFor(Math.max(me!.ms ?? 0, now - R.startAt));
+    requestAnimationFrame(() => requestAnimationFrame(() => setSweep(`${Math.min(100, ((me!.ms ?? 0) / S) * 100).toFixed(2)}%`)));
+    const t = setTimeout(() => setSweep(null), 1600);
+    return () => clearTimeout(t);
+  }, [myDone]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (load === "loading") return (
+    <main className="rx-main" aria-busy="true">
+      <div className="rx-head"><div style={{ display: "grid", gap: 12 }}><span className="skel" style={{ width: 280, height: 16 }} /><span className="skel" style={{ width: 160, height: 40 }} /></div><span className="skel" style={{ width: 120, height: 40 }} /></div>
+      <div className="track"><div className="track-in"><span className="skel" style={{ width: "70%", height: 28 }} /><span className="skel" style={{ height: 56 }} /></div></div>
+      <p className="small muted" role="status">Reading the race from the chain…</p>
+    </main>
+  );
+  if (load === "error") return (
+    <main className="rx-main"><div className="track"><div className="track-in">
+      <p className="small muted">Race <span className="num">{id}</span></p>
+      <h1 className="track-title">Can't reach the testnet API.</h1>
+      <p className="muted">{err}. Every move is on chain, so nothing is lost. This page picks up where it left off when the API answers.</p>
+      <div className="row"><button className="btn btn-primary" type="button" onClick={refresh}>Try again</button><span className="num small faint">api-testnet.qore.host</span></div>
+    </div></div></main>
+  );
+  if (load === "missing" || !R) return <Missing id={id} refresh={refresh} />;
 
   const started = !!R.go && R.startAt! <= now;
   const counting = !!R.go && !started;
+  const raceMs = R.go ? now - R.startAt! : 0;
+  const order = standings(R);
+  const stateWord = !R.go ? "Lobby" : counting ? "Get ready" : R.ended ? "Results" : "Racing";
+  const clock = !R.go ? "0:00" : counting ? `−0:0${Math.ceil(-raceMs / 1000)}` : R.ended ? fmt(R.endAt! - R.startAt!) : fmt(Math.max(0, raceMs));
   const link = `${location.origin}/#/r/${id}`;
+  const lastH = R.entries.at(-1)!.height;
+  const scrubV = R.ended && R.go ? (scrub ?? lastH) : null;
+  const myAnswers: string[] = me ? JSON.parse(store.get(`pf:progress:${R.id}:${me.address}`, "[]")) : [];
+  const winner = order.find((p) => p.verified !== false);
 
   return (
-    <main className="race">
-      <div className="race-head">
-        <div>
-          <p className="eyebrow">Race {id} · {MODE_INFO[R.mode].name} · hosted by {R.players[0]?.nick}</p>
-          <h1>{!R.go ? "Lobby" : counting ? "Get ready" : R.ended ? "Results" : "Racing"}</h1>
+    <main className="rx-main">
+      <div className="rx-head">
+        <div style={{ display: "grid", gap: 6 }}>
+          <p className="small muted">Race <span className="num">{id}</span> · {MODE_INFO[R.mode].name} · hosted by {R.players[0]?.nick} · {R.players.length} player{R.players.length > 1 ? "s" : ""}</p>
+          <h1 className="rx-h1">{stateWord}</h1>
         </div>
-        {!R.go && <button className="btn ghost sm" onClick={() => navigator.clipboard?.writeText(link).then(() => setMsg("Link copied. Send it to the other players."))}>Copy invite link</button>}
+        <div className="rx-clock"><span className="num rx-time" role="timer" aria-label="Race clock">{clock}</span><span className="num small faint">{R.go ? <span className="in-block">start block {R.go.height}</span> : "not started"} · limit 8:00</span></div>
       </div>
 
-      <div className="grid">
-        <section className="main-col">
-          {!R.go && <Lobby R={R} me={me} iAmHost={iAmHost} busy={busy} act={act} wallet={wallet} addBots={async () => { setBusy("Bots are joining…"); await botCall("join"); setBusy(""); refresh(); }} />}
-          {counting && <Countdown ms={R.startAt! - now} mode={R.mode} />}
-          {started && me && !me.done && !R.ended && riddles && <Track R={R} me={me} riddles={riddles} busy={busy} act={act} now={now} />}
-          {started && me && !me.done && !R.ended && !riddles && <p className="fine">Fetching the puzzles this start block picked…</p>}
-          {started && !me && !R.ended && <div className="card"><p><b>You're watching.</b> The board updates as each finish lands on chain.</p></div>}
-          {me?.done && !R.ended && <div className="card done-card"><p className="big">You finished {place(standings(R).indexOf(me) + 1)}</p><p className="fine">{fmt(me.ms)} by the chain's clock. Your answers stay sealed until the race ends, so nobody still racing can copy them.</p></div>}
-          {R.ended && <Results R={R} me={me} busy={busy} act={act} riddles={riddles} />}
-          {(msg || botMsg) && <p className="err">{msg || botMsg}</p>}
-        </section>
-        <Board R={R} now={now} me={wallet.address} />
-      </div>
+      <section className="track" aria-label="Your race">
+        {!R.go && (
+          <div className="track-in">
+            {iAmHost ? <>
+              <h2 className="track-title">Share the invite link, then start when everyone's in.</h2>
+              <p className="muted">You're the host. {R.players.length < 2 ? "A race needs at least two players." : `${R.players.length} players ready.`}</p>
+              <div className="field"><label className="field-label" htmlFor="r-invite">Invite link</label>
+                <div className="control" style={{ gap: 8 }}><input id="r-invite" className="input input-mono" value={link} readOnly onFocus={(e) => e.target.select()} style={{ paddingRight: 16 }} /><button className="btn btn-secondary" type="button" onClick={() => navigator.clipboard?.writeText(link).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); })}>{copied ? "Copied" : "Copy"}</button></div></div>
+              <div className="row">
+                {!bots && <button className="btn btn-secondary" type="button" aria-busy={botsJoining} disabled={botsJoining} onClick={async () => { setBotsJoining(true); await botCall("join"); setBotsJoining(false); refresh(); }}>{botsJoining ? "Bots are joining…" : "Add two bots"}</button>}
+                <button className="btn btn-primary" type="button" disabled={R.players.length < 2 || tx.busy} aria-busy={tx.busy} onClick={() => modal.current?.showModal()}>Start the race</button>
+              </div>
+              <TxSteps tx={tx.t} kind="go" retry={tx.retry} />
+              <p className="micro faint">Mode: {MODE_INFO[R.mode].name}. The start transaction's hash picks the puzzles, so you don't know them either.</p>
+            </> : me ? <>
+              <h2 className="track-title">You're in.</h2>
+              <p className="muted">Waiting for {R.players[0]?.nick} to start. Keep this screen open: the countdown starts on every screen at the same block.</p>
+            </> : <JoinForm R={R} tx={tx} wallet={wallet} />}
+          </div>
+        )}
+        {counting && (
+          <div className="track-in" style={{ justifyItems: "start" }}>
+            <span className="num count-n" aria-live="assertive" key={Math.ceil(-raceMs / 1000)}>{Math.max(1, Math.ceil(-raceMs / 1000))}</span>
+            <p className="muted">Started at <span className="num in-block">block {R.go!.height}</span> on every screen. {MODE_INFO[R.mode].name}: {RIDDLES_PER_RACE} puzzles, {LIMIT_MS / 60000} minutes.</p>
+          </div>
+        )}
+        {started && !R.ended && me && !me.done && (riddles ? <Track R={R} me={me} riddles={riddles} now={now} tx={tx} /> : <div className="track-in"><span className="skel" style={{ width: "70%", height: 28 }} /><p className="small muted">Fetching the puzzles this start block picked…</p></div>)}
+        {started && !R.ended && me?.done && (
+          <div className="track-in rise" role="status">
+            <p className="small muted">You finished</p>
+            <p className="num place">{place(order.indexOf(me) + 1)}</p>
+            <p className="num"><b>{fmt(me.ms)}</b> · <a className="in-block" href={txUrl(me.done.hash)} target="_blank" rel="noreferrer">block {me.done.height}</a></p>
+            <p className="muted">Your answers stay sealed until the race ends, so nobody still racing can copy them.</p>
+            <p className="small faint">{R.players.filter((p) => !p.done).length} still racing.</p>
+          </div>
+        )}
+        {started && !R.ended && !me && (
+          <div className="track-in">
+            <h2 className="track-title">You're watching.</h2>
+            <p className="muted">The board updates as each finish lands on chain. You can watch any race without a wallet.</p>
+            {riddles && <div style={{ display: "grid", gap: 8 }}><p className="small muted">The start block picked these five</p><ol className="pz-list">{riddles.map((r, k) => <li key={r.id}><span className="num faint">{k + 1}</span><span>{r.text}</span><span /></li>)}</ol></div>}
+          </div>
+        )}
+        {R.ended && (
+          <div className="track-in">
+            <div className="row" style={{ gap: 12 }}><h2 className="track-title">{winner ? `${winner.nick} wins` : "Nobody finished"}</h2>{winner?.verified && <span className="chip"><span className="mark-ok" style={{ margin: 0, width: 14, height: 14 }}><Check /></span>answers check</span>}</div>
+            <p className="muted">The race is over, so answers can open now. A place counts once its answers match the sealed finish and every {MODE_INFO[R.mode].noun.toLowerCase()}.</p>
+            {me?.done && !me.show && (myAnswers.length === RIDDLES_PER_RACE
+              ? <div><button className="btn btn-primary" type="button" disabled={tx.busy} aria-busy={tx.busy} onClick={() => tx.run("show", `${TAG} show ${R.id} ${myAnswers.map(norm).join(",")}`)}>Show my answers to confirm my place</button></div>
+              : <p className="msg msg-error"><span className="mark-err" aria-hidden="true">×</span><span>This browser doesn't have your answers, so it can't confirm your place. Open the race on the device you raced on.</span></p>)}
+            <TxSteps tx={tx.t} kind="show" retry={tx.retry} />
+            {me?.verified && <p className="msg" role="status" style={{ color: "var(--ink)" }}><span className="mark-ok" aria-hidden="true"><Check /></span><span>Your answers check. {place(order.indexOf(me) + 1)} place stands.</span></p>}
+            {me && !me.done && <p className="msg msg-error"><span className="mark-err" aria-hidden="true">×</span><span>The time limit passed before you sealed a finish. Finishes after 8:00 don't count.</span></p>}
+            {scrubV != null && <Replay R={R} value={scrubV} onChange={setScrub} />}
+            {riddles && <details className="pz-details"><summary>The puzzles and answers</summary><ol className="pz-list">{riddles.map((r, k) => <li key={r.id}><span className="num faint">{k + 1}</span><span>{r.text}</span><span className="num">{order.find((p) => p.answers && p.verified)?.answers?.[k] ?? "…"}</span></li>)}</ol></details>}
+          </div>
+        )}
+        {botMsg && <p className="msg msg-error" style={{ marginTop: 12 }}><span className="mark-err" aria-hidden="true">×</span><span>{botMsg}</span></p>}
+      </section>
+
+      <section className="board" aria-labelledby="b-h">
+        <div className="board-head"><div style={{ display: "grid", gap: 4 }}><h2 id="b-h" style={{ fontSize: 22, lineHeight: "28px", fontWeight: 600 }}>The board</h2><p className="small muted">Read from the chain. Places follow block order, then the order inside the block.</p></div>
+          <button className="btn btn-secondary btn-sm" type="button" onClick={() => drawer.current?.showModal()}>Moves on chain</button></div>
+        <Strip R={R} now={now} me={wallet.address} scrub={scrubV} sweepTo={sweep} />
+      </section>
+
+      <dialog className="modal" ref={modal} aria-labelledby="rm-title" onClick={(e) => { if (e.target === modal.current) modal.current?.close(); }}>
+        <div className="modal-body"><h2 className="modal-title" id="rm-title">Start the race?</h2>
+          <p className="muted">Players can't join after the start. The start transaction's hash picks the puzzles, so you don't know them either.</p>
+          <p className="small num faint">{MODE_INFO[R.mode].name} · {RIDDLES_PER_RACE} puzzles · {LIMIT_MS / 60000} minutes · {R.players.length} players</p></div>
+        <div className="modal-actions"><button className="btn btn-secondary" type="button" onClick={() => modal.current?.close()}>Not yet</button>
+          <button className="btn btn-primary" type="button" autoFocus onClick={() => { modal.current?.close(); tx.run("go", `${TAG} go ${R.id}`); }}>Start the race</button></div>
+      </dialog>
+
+      <dialog className="drawer" ref={drawer} aria-labelledby="md-title" onClick={(e) => { if (e.target === drawer.current) drawer.current?.close(); }}>
+        <div className="drawer-head"><div style={{ display: "grid", gap: 2 }}><h2 id="md-title" style={{ fontSize: 22, lineHeight: "28px", fontWeight: 600 }}>Moves on chain</h2><p className="micro faint num">race {id} · mailbox {short(mailbox(id))}</p></div>
+          <button className="icon-btn" type="button" aria-label="Close" onClick={() => drawer.current?.close()}><Close /></button></div>
+        <div className="drawer-body">
+          <p className="small muted">Every move is a 1 uqor transfer to the race's mailbox with a memo. Every screen reads them in block order with the same rules.</p>
+          <ol className="moves">{R.entries.map((e) => {
+            const who = R.players.find((p) => p.address === e.sender)?.nick ?? short(e.sender);
+            const memo = `${TAG} ${e.kind} ${id} ${e.args.join(" ")}`;
+            return <li key={e.hash}><span className="k">{e.kind}</span><span><b>{who}</b> · <a className="num in-block" href={txUrl(e.hash)} target="_blank" rel="noreferrer">block {e.height}</a>{e.pq ? <span className="faint"> · ML-DSA-87</span> : null}<br /><span className="memo">{memo.length > 48 ? `${memo.slice(0, 48)}…` : memo}</span></span></li>;
+          })}</ol>
+          <div style={{ display: "grid", gap: 8 }}><b>Ignored moves</b>{R.ignored.length ? <ol className="moves ign">{R.ignored.map(({ entry, why }) => <li key={entry.hash}><span><span className="num">{entry.kind}</span> at block {entry.height}: {why}</span></li>)}</ol>
+            : <p className="small muted">Every move in this race followed the rules. A move out of turn, like joining after the start, would be listed here with the reason.</p>}</div>
+        </div>
+      </dialog>
     </main>
   );
 }
 
-function Lobby({ R, me, iAmHost, busy, act, wallet, addBots }: { R: Race; me?: Player; iAmHost: boolean; busy: string; act: (l: string, m: string) => void; wallet: ReturnType<typeof useWallet>; addBots: () => void }) {
+function Missing({ id, refresh }: { id: string; refresh: () => void }) {
+  const [code, setCode] = useState("");
+  const ok = /^[0-9a-f]{8}$/.test(code);
+  return (
+    <main className="rx-main"><div className="track"><div className="track-in">
+      <p className="small muted">Race <span className="num">{id}</span></p>
+      <h1 className="track-title">No race with this code on chain yet.</h1>
+      <p className="muted">If it was just opened, give it a few seconds. Races live on chain, so a code from another device works here too.</p>
+      <div className="row"><button className="btn btn-primary" type="button" onClick={refresh}>Check again</button><a className="btn btn-quiet" href="#/">Host a race instead</a></div>
+      <form className="field" style={{ borderTop: "1px solid var(--rule)", paddingTop: 20 }} onSubmit={(e) => { e.preventDefault(); if (ok) location.hash = `#/r/${code}`; }}>
+        <label className="field-label" htmlFor="nf-code">Try another code</label>
+        <div className="control" style={{ gap: 8 }}><input id="nf-code" className="input input-mono" value={code} onChange={(e) => setCode(e.target.value.trim().toLowerCase())} placeholder="3fa9c1d2" maxLength={8} autoComplete="off" spellCheck={false} style={{ paddingRight: 16 }} /><button className="btn btn-secondary" type="submit" disabled={!ok}>Open</button></div>
+      </form>
+    </div></div></main>
+  );
+}
+
+function JoinForm({ R, tx, wallet }: { R: Race; tx: ReturnType<typeof useTx>; wallet: Wallet }) {
   const [nick, setNick] = useState(store.get("pf:nick"));
   const [bal, setBal] = useState<string | null>(null);
   useEffect(() => {
     if (!wallet.address) return;
-    const client = createClient({ network: "testnet", endpoints: { rest: REST } });
-    client.rest.getAllBalances(wallet.address).then((r: any) => {
+    createClient({ network: "testnet", endpoints: { rest: REST } }).rest.getAllBalances(wallet.address).then((r: any) => {
       const q = (r.balances ?? []).find((b: any) => b.denom === "uqor"); setBal(q ? (Number(q.amount) / 1e6).toFixed(2) : "0");
     }).catch(() => {});
   }, [wallet.address]);
   const full = R.players.length >= MAX_PLAYERS;
-  return (
-    <div className="card">
-      {!me && (
-        <>
-          <p><b>Join this race.</b> Joining is one hybrid-signed transaction from QoreX. Have your wallet ready: the race starts when the host says so.</p>
-          <div className="row">
-            <input value={nick} onChange={(e) => setNick(e.target.value)} placeholder="your name" maxLength={16} />
-            <button className="btn ink" disabled={!!busy || full} onClick={() => { const n = cleanNick(nick); store.set("pf:nick", n); act("Joining on chain…", `${TAG} join ${R.id} ${n}`); }}>{busy || (full ? "Race is full" : wallet.address ? "Join the race" : "Connect QoreX and join")}</button>
-          </div>
-        </>
-      )}
-      {me && !iAmHost && <p><b>You're in.</b> Waiting for {R.players[0]?.nick} to start. Keep this screen open: the countdown starts on every screen at the same block.</p>}
-      {iAmHost && (
-        <>
-          <p><b>You're the host.</b> Share the invite link, then start when everyone's in. {R.players.length < 2 ? "A race needs at least two players." : `${R.players.length} players ready.`}</p>
-          <div className="row">
-            {!R.players.some(isBot) && <button className="btn ghost" disabled={!!busy} onClick={addBots}>Add two bots</button>}
-            <button className="btn ink" disabled={!!busy || R.players.length < 2} onClick={() => act("Starting on chain…", `${TAG} go ${R.id}`)}>{busy || "Start the race"}</button>
-          </div>
-          <p className="fine">Mode: <b>{MODE_INFO[R.mode].name}</b>. The start transaction's hash picks the puzzles, so you don't know them either.</p>
-        </>
-      )}
-      {wallet.address && bal !== null && <p className="fine">Your testnet balance: {bal} QOR (read with @qorechain/sdk). Each move costs a tiny fee.</p>}
-    </div>
-  );
+  return <>
+    <h2 className="track-title">Join this race.</h2>
+    <p className="muted">Joining is one hybrid-signed transaction from QoreX. Have your wallet ready: the race starts when {R.players[0]?.nick} says so.</p>
+    <form className="field" onSubmit={(e) => { e.preventDefault(); const n = cleanNick(nick); store.set("pf:nick", n); tx.run("join", `${TAG} join ${R.id} ${n}`); }}>
+      <label className="field-label" htmlFor="j-name">Your name</label>
+      <div className="control" style={{ gap: 8 }}><input id="j-name" className="input" value={nick} onChange={(e) => setNick(e.target.value)} placeholder="e.g. ada" maxLength={16} style={{ paddingRight: 16 }} />
+        <button className="btn btn-primary" type="submit" disabled={full || tx.busy} aria-busy={tx.busy}>{full ? "Race is full" : wallet.address ? "Join the race" : "Connect QoreX and join"}</button></div>
+    </form>
+    <TxSteps tx={tx.t} kind="join" retry={tx.retry} />
+    {wallet.address && bal !== null && <p className="micro faint">Your testnet balance: <span className="num">{bal}</span> QOR (read with @qorechain/sdk). Each move costs a tiny fee.</p>}
+  </>;
 }
 
-function Countdown({ ms, mode }: { ms: number; mode: Mode }) {
-  const n = Math.ceil(ms / 1000);
-  return <div className="countdown" aria-live="assertive"><span key={n}>{n > 0 ? n : "Go"}</span><p className="fine">Started at the same block on every screen. {MODE_INFO[mode].name}: {RIDDLES_PER_RACE} puzzles, {LIMIT_MS / 60000} minutes.</p></div>;
-}
-
-function Track({ R, me, riddles, busy, act, now }: { R: Race; me: Player; riddles: Riddle[]; busy: string; act: (l: string, m: string) => void; now: number }) {
+function Track({ R, me, riddles, now, tx }: { R: Race; me: Player; riddles: Riddle[]; now: number; tx: ReturnType<typeof useTx> }) {
   const key = `pf:progress:${R.id}:${me.address}`;
   const [answers, setAnswers] = useState<string[]>(() => JSON.parse(store.get(key, "[]")));
   const [guess, setGuess] = useState("");
@@ -264,17 +552,22 @@ function Track({ R, me, riddles, busy, act, now }: { R: Race; me: Player; riddle
   const [hint, setHint] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const i = answers.length;
-  useEffect(() => { store.set(key, JSON.stringify(answers)); setHint(false); setGuess(""); input.current?.focus(); }, [answers, key]);
+  useEffect(() => { store.set(key, JSON.stringify(answers)); setHint(false); setGuess(""); setWrong(0); input.current?.focus(); }, [answers, key]);
   const finished = i >= riddles.length;
-  const sentRef = useRef(false);
-  const finish = () => { sentRef.current = true; act("Sealing your finish on chain…", `${TAG} done ${R.id} ${commitment(R.id, me.address, answers)}`); };
-  useEffect(() => { if (finished && !sentRef.current && !busy) finish(); }, [finished]); // eslint-disable-line react-hooks/exhaustive-deps
+  const commit = finished ? commitment(R.id, me.address, answers) : "";
+  const sent = useRef(false);
+  const seal = () => { sent.current = true; tx.run("done", `${TAG} done ${R.id} ${commit}`); };
+  useEffect(() => { if (finished && !sent.current && !tx.busy) seal(); }, [finished]); // eslint-disable-line react-hooks/exhaustive-deps
+  const noun = MODE_INFO[R.mode].noun;
 
   if (finished) return (
-    <div className="card done-card">
-      <p className="big">All five solved</p>
-      <p className="fine">Your finish is one transaction: a hash of your answers and your address. Approve it in QoreX: its block decides your place.</p>
-      <button className="btn ink" disabled={!!busy} onClick={finish}>{busy || "Seal my finish"}</button>
+    <div className="track-in">
+      <div className="five" aria-hidden="true">{riddles.map((r) => <span key={r.id} className="is-ok" />)}</div>
+      <h2 className="track-title">All five solved</h2>
+      <p className="muted">Your finish is one transaction: a hash of your answers and your address. Approve it in QoreX: its block decides your place.</p>
+      <p className="num small faint">sha256 {commit.slice(0, 12)}…{commit.slice(-8)}</p>
+      {tx.t.kind !== "done" || tx.t.phase === "idle" ? <div><button className="btn btn-primary" type="button" onClick={seal}>Seal my finish</button></div> : null}
+      <TxSteps tx={tx.t} kind="done" retry={tx.retry} extra="Your answers are saved on this device." />
     </div>
   );
   const r = riddles[i];
@@ -284,69 +577,26 @@ function Track({ R, me, riddles, busy, act, now }: { R: Race; me: Player; riddle
     if (r.hashes.includes(answerHash(R.id, r.id, guess))) setAnswers([...answers, norm(guess)]);
     else { setWrong((w) => w + 1); setGuess(""); }
   };
+  let text: ReactNode = r.text;
+  if (R.mode === "unscramble") text = <>Unscramble <span className="num" style={{ letterSpacing: ".14em" }}>{r.text}</span></>;
+  if (R.mode === "math") text = <span className="num">{r.text} = ?</span>;
+  if (R.mode === "emoji") text = <span style={{ fontSize: 56, lineHeight: "64px" }}>{r.text}</span>;
   return (
-    <div className="card track">
-      <div className="progress" aria-label={`${MODE_INFO[R.mode].noun} ${i + 1} of ${riddles.length}`}>{riddles.map((_, k) => <span key={k} className={k < i ? "ok" : k === i ? "now" : ""} />)}</div>
-      <p className="r-k">{MODE_INFO[R.mode].noun} {i + 1} of {riddles.length} · {fmt(Math.max(0, now - R.startAt!))}</p>
-      <p className={`riddle ${R.mode}`}>{R.mode === "unscramble" ? <>Unscramble: <span className="tiles">{r.text}</span></> : R.mode === "math" ? <span className="sum">{r.text} = ?</span> : r.text}</p>
-      <form onSubmit={check} className={`answer ${wrong ? "shake" : ""}`} key={wrong}>
-        <input ref={input} value={guess} onChange={(e) => setGuess(e.target.value)} placeholder={r.kind === "number" ? "the answer" : `${r.letters} letters`} inputMode={r.kind === "number" ? "numeric" : "text"} autoComplete="off" autoCapitalize="off" spellCheck={false} aria-label="Your answer" />
-        <button className="btn ink">Check</button>
+    <div className="track-in">
+      <div className="five" aria-hidden="true">{riddles.map((x, k) => <span key={x.id} className={k < i ? "is-ok" : k === i ? "is-now" : ""} />)}</div>
+      <p className="small muted">{noun} {i + 1} of {riddles.length} · <span className="num">{fmt(Math.max(0, now - R.startAt!))}</span></p>
+      <p className="puzzle rise" key={r.id} id="r-pt">{text}</p>
+      <form className="answer" onSubmit={check}>
+        <label className="vh" htmlFor="r-ans">Your answer</label>
+        <input id="r-ans" ref={input} className={`input input-lg ${wrong ? "nudge" : ""}`} key={`w${wrong}`} value={guess} onChange={(e) => setGuess(e.target.value)} placeholder={r.kind === "number" ? "the answer" : `${r.letters} letters`} inputMode={r.kind === "number" ? "numeric" : "text"} autoComplete="off" autoCapitalize="off" spellCheck={false} enterKeyHint="go" aria-invalid={wrong > 0} aria-describedby="r-pt r-msg" autoFocus />
+        <button className="btn btn-primary" type="submit">Check</button>
       </form>
-      <div className="row between">
-        {!r.hint ? <span className="fine">No hints in a sprint.</span> : hint ? <p className="hint">Hint: {r.hint}</p> : <button className="btn quiet sm" onClick={() => setHint(true)}>Show a hint</button>}
-        {wrong > 0 && <span className="fine">Not that one. Checked in your browser; nothing was sent.</span>}
+      <div className="row-between" id="r-msg" aria-live="polite">
+        {!r.hint ? <span className="small faint">No hints in a sprint.</span> : hint ? <p className="small"><b>Hint.</b> {r.hint}</p> : <button className="btn btn-quiet btn-sm" type="button" onClick={() => setHint(true)}>Show a hint</button>}
+        {wrong > 0 && <p className="msg msg-error"><span className="mark-err" aria-hidden="true">×</span><span>Not that one. Checked in your browser; nothing was sent.</span></p>}
       </div>
     </div>
   );
 }
 
-function Results({ R, me, busy, act, riddles }: { R: Race; me?: Player; busy: string; act: (l: string, m: string) => void; riddles: Riddle[] | null }) {
-  const answers: string[] = me ? JSON.parse(store.get(`pf:progress:${R.id}:${me.address}`, "[]")) : [];
-  const needShow = me?.done && !me.show;
-  const order = standings(R);
-  const winner = order.find((p) => p.verified !== false);
-  return (
-    <div className="card">
-      {winner ? <p className="big">{winner.nick} wins{winner.verified ? " ✓" : ""}</p> : <p className="big">Nobody finished</p>}
-      <p className="fine">The race is over, so answers can open now. A place counts once its answers match the sealed finish and every riddle.</p>
-      {needShow && (answers.length === RIDDLES_PER_RACE
-        ? <button className="btn ink" disabled={!!busy} onClick={() => act("Showing your answers on chain…", `${TAG} show ${R.id} ${answers.map(norm).join(",")}`)}>{busy || "Show my answers to confirm my place"}</button>
-        : <p className="err">This browser doesn't have your answers, so it can't confirm your place. Open the race on the device you raced on.</p>)}
-      {riddles && (
-        <details className="answers"><summary>The puzzles and answers</summary>
-          <ol>{riddles.map((r, k) => <li key={r.id}>{r.text}<span>{order.find((p) => p.answers)?.answers?.[k] ?? "…"}</span></li>)}</ol>
-        </details>
-      )}
-    </div>
-  );
-}
-
-function Board({ R, now, me }: { R: Race; now: number; me: string }) {
-  const order = standings(R);
-  const rest = R.players.filter((p) => !p.done);
-  const lane = (p: Player, k?: number) => (
-    <li key={p.address} className={`${p.address === me ? "me" : ""} ${p.done ? "fin" : ""} ${p.verified === false ? "bad" : ""}`}>
-      <span className="pos">{k != null ? place(k + 1) : "–"}</span>
-      <span className="who-n">{p.nick}{p.host && <em> host</em>}{isBot(p) && <em> bot</em>}</span>
-      <span className="t">{p.done ? fmt(p.ms) : R.go && now > (R.startAt ?? Infinity) && !R.ended ? "racing…" : R.go ? "–" : "ready"}</span>
-      <span className="proof">
-        {p.done ? <a href={txUrl(p.done.hash)} target="_blank" rel="noreferrer">block {p.done.height}{p.done.pq ? " · ML-DSA" : ""}</a> : <a href={txUrl(p.joined.hash)} target="_blank" rel="noreferrer">joined {p.joined.height}{p.joined.pq ? " · ML-DSA" : ""}</a>}
-        {p.verified === true && <b className="ok"> ✓ answers check</b>}
-        {p.verified === false && <b className="no"> ✕ {p.why}</b>}
-        {p.done && p.verified === undefined && R.ended && <i> answers not shown yet</i>}
-      </span>
-    </li>
-  );
-  return (
-    <aside className="board">
-      <p className="b-k">The board · read from the chain</p>
-      <ol>{order.map((p, k) => lane(p, k))}{rest.map((p) => lane(p))}</ol>
-      <p className="fine">Places follow block order, then the order inside the block. {R.go && <>Started at <a href={txUrl(R.go.hash)} target="_blank" rel="noreferrer">block {R.go.height}</a>.</>} {R.ignored.length > 0 && `${R.ignored.length} move${R.ignored.length > 1 ? "s" : ""} ignored by the rules.`}</p>
-    </aside>
-  );
-}
-
 export default App;
-// Countdown length is part of the rules; referenced so the import isn't pruned in type-only builds.
-void COUNTDOWN_MS;
