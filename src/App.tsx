@@ -313,7 +313,7 @@ function Landing({ wallet }: { wallet: Wallet }) {
       <section className="ld-hero">
         <div style={{ display: "grid", gap: 20 }}>
           <p className="small muted">A puzzle race on QoreChain</p>
-          <h1 className="ld-h1">Five puzzles. <em>The chain calls the photo finish.</em></h1>
+          <h1 className="ld-h1">Race your friends. <em>The chain calls the photo finish.</em></h1>
           <LiveTrack />
           <p className="ld-lede">Race friends through quick puzzles (riddles, scrambled words, sums, emoji) or a real game: word guess or a sliding block puzzle. Nobody, the host included, knows the puzzles until the start block, and the finishing order is the order of the blocks.</p>
         </div>
@@ -347,7 +347,7 @@ function Landing({ wallet }: { wallet: Wallet }) {
         <div style={{ display: "grid", gap: 6 }}><h2 id="l-how">How a race works</h2><p className="muted" style={{ maxWidth: "48em" }}>No game server decides who won. Every move is a tiny transfer to the race's mailbox with a memo, and every screen reads them in block order with the same rules.</p></div>
         <ol className="ld-steps">
           <li><span className="num faint">1</span><b>Host and share.</b><span className="small muted">The host opens a race (one transaction) and shares the link. Players join with QoreX, each with a hybrid-signed transaction. Alone? Add two bots.</span><code>pf1 open &lt;race&gt; &lt;name&gt; &lt;mode&gt;</code><code>pf1 join &lt;race&gt; &lt;name&gt;</code></li>
-          <li><span className="num faint">2</span><b>The start block picks the puzzles.</b><span className="small muted">When the host starts, that transaction's hash picks five puzzles in the host's mode. Every screen counts down from the same block.</span><code>pf1 go &lt;race&gt;</code></li>
+          <li><span className="num faint">2</span><b>The start block picks the puzzles.</b><span className="small muted">When the host starts, that transaction's hash picks the puzzles in the host's mode (or scrambles the board). Every screen counts down from the same block.</span><code>pf1 go &lt;race&gt;</code></li>
           <li><span className="num faint">3</span><b>Race.</b><span className="small muted">Each answer is checked in your browser. When you solve all five, one transaction seals your finish: a hash of your answers and your address. Nobody can read it, and nobody can copy it.</span><code>pf1 done &lt;race&gt; &lt;commit&gt;</code></li>
           <li><span className="num faint">4</span><b>Photo finish.</b><span className="small muted">Places are the block order of the finishes, not anyone's clock. After the race, everyone's answers open and every screen checks them.</span><code>pf1 show &lt;race&gt; &lt;answers&gt;</code></li>
         </ol>
@@ -381,7 +381,7 @@ function Landing({ wallet }: { wallet: Wallet }) {
         </ul>
       </section>
 
-      <section className="ld-end"><p>Five puzzles. One block decides.</p>
+      <section className="ld-end"><p>Race your friends. One block decides.</p>
         <div className="row"><a className="btn btn-secondary" href={`#/r/${DEMO_RACE}`}>Watch a race</a><button className="btn btn-primary" type="button" onClick={() => { scrollTo({ top: 0, behavior: "smooth" }); setTimeout(() => document.getElementById("l-name")?.focus(), 400); }}>Host a race</button></div>
       </section>
     </main>

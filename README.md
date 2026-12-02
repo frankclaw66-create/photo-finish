@@ -1,12 +1,12 @@
 # Photo Finish
 
-**Five puzzles. The chain calls the photo finish.**
+**Race your friends. The chain calls the photo finish.**
 
 A puzzle race for two to eight players on QoreChain, in quick puzzles (four modes) and games (word guess, block puzzle), built for **Build Before Q-Day**, category **Quantum Pass**. Testnet only (`qorechain-diana`).
 
 Most multiplayer games trust a game server to start everyone together, keep the clock and say who won. Photo Finish has no game server for any of that. The chain is the room, the clock and the referee:
 
-- **The start block picks the puzzles.** When the host starts, that transaction's hash picks five puzzles, so nobody, the host included, can prepare. Every screen counts down from the same block.
+- **The start block picks the puzzles.** When the host starts, that transaction's hash picks the puzzles (or scrambles the board), so nobody, the host included, can prepare. Every screen counts down from the same block.
 - **Finishes are sealed.** When you solve all five, one transaction carries `sha256(race, your address, your answers)`. Players still racing can't read your answers off the chain, and nobody can copy your finish, because your address is inside it.
 - **Block order is the photo finish.** Places are the order of the finish transactions: block, then position in the block. Not anyone's clock.
 - **Answers open after the race.** Each player shows their answers; every screen checks them against the sealed finish and each riddle's answer hash. A place counts once it checks.
