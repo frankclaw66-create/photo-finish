@@ -1,0 +1,6 @@
+*.mp4
+vo/
+voices.json
+frames*.txt
+last-run.log
+.tx.mjs

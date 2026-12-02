@@ -12,7 +12,7 @@ Most multiplayer games trust a game server to start everyone together, keep the 
 - **Answers open after the race.** Each player shows their answers; every screen checks them against the sealed finish and each riddle's answer hash. A place counts once it checks.
 - **Every move is hybrid-signed.** QoreX signs each transaction with secp256k1 plus ML-DSA-87, and the board marks it.
 
-- Live: https://photo-finish.vercel.app *(see below)*
+- Live: https://photo-finish-neon.vercel.app
 - Code: https://github.com/frankclaw66-create/photo-finish
 
 ## Play
