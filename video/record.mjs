@@ -147,7 +147,7 @@ await page.locator(".riddle").waitFor({ timeout: 60000 });
 // race
 for (let k = 0; k < 5; k++) {
   const text = await page.locator(".riddle").innerText();
-  const item = bank.find((x) => x.text === text);
+  const item = bank.riddles.find((x) => x.text === text);
   const input = page.getByLabel("Your answer");
   if (k === 0) {
     await wait(1400); await click(input, 500); await page.keyboard.type("password", { delay: 80 }); await page.keyboard.press("Enter");
