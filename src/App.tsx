@@ -170,7 +170,7 @@ function Strip({ R, now, me, scrub, sweepTo }: { R: Race; now: number; me?: stri
             <div key={p.address} className={`lane ${cls}`}>
               <div className="lane-name"><span className="lane-place">{d ? seen.indexOf(p) + 1 : "–"}</span><Badge R={R} p={p} size={24} /><span className="lane-who">{p.nick}</span><span className="lane-tag">{p.host ? "host" : isBot(p) ? "bot" : ""}</span></div>
               <div className="lane-track">
-                {lobby ? <span className="lane-line is-ready" style={{ width: "100%" }} /> : <span className="lane-line" style={{ width: d ? pct(p.ms!) : pct(runTo) }} />}
+                {lobby ? <span className="lane-line is-ready" style={{ width: "100%" }} /> : <span className="lane-line" style={{ width: d ? pct(p.ms!) : pct(runTo), background: colorOf(R, p.address) }} />}
                 {d && <span className="lane-mark" style={{ left: pct(p.ms!) }} />}
                 {!lobby && (d || racing) && <span className={`racer ${d ? "landed" : "running"}`} style={{ left: d ? pct(p.ms!) : pct(runTo), background: colorOf(R, p.address) }} aria-hidden="true">{(p.nick[0] ?? "?").toUpperCase()}</span>}
               </div>
@@ -233,6 +233,7 @@ export function App() {
   );
 }
 
+const MODE_ICON: Record<Mode, ReactNode> = { riddles: "?", unscramble: "A↻Z", math: "+×", emoji: "◕‿◕", words: "▦", slide: "⊞" };
 const modeName = (mode: Mode, opt: number) => `${MODE_INFO[mode].name}${OPTIONS[mode] ? ` · ${OPTIONS[mode]!.name(opt)}` : ""}`;
 
 function Seg<T extends string | number>({ label, id, values, value, set, name }: { label: string; id: string; values: T[]; value: T; set: (v: T) => void; name: (v: T) => string }) {
@@ -254,9 +255,34 @@ function ModePicker({ mode, setMode, opt, setOpt }: { mode: Mode; setMode: (m: M
   return (
     <div style={{ display: "grid", gap: 14 }}>
       <Seg label="Section" id="sec-l" values={["quick", "games"] as const as unknown as string[]} value={section} set={(v) => { const m = v === "games" ? GAMES[0] : QUICK[0]; setMode(m); setOpt(OPTIONS[m]?.def ?? 0); }} name={(v) => (v === "games" ? "Games" : "Quick puzzles")} />
-      <Seg label="Mode" id="mode-l" values={section === "games" ? GAMES : QUICK} value={mode} set={(m) => { setMode(m); setOpt(OPTIONS[m]?.def ?? 0); }} name={(m) => MODE_INFO[m].name} />
+      <div className="field"><span className="field-label" id="mode-l">Mode</span>
+        <div className={`mode-tiles ${section}`} role="radiogroup" aria-labelledby="mode-l">
+          {(section === "games" ? GAMES : QUICK).map((m) => (
+            <button key={m} type="button" role="radio" aria-checked={mode === m} aria-label={MODE_INFO[m].name} className={`mtile m-${m}`} onClick={() => { setMode(m); setOpt(OPTIONS[m]?.def ?? 0); }}>
+              <span className="mtile-ic" aria-hidden="true">{MODE_ICON[m]}</span><b>{MODE_INFO[m].name}</b>{mode === m && <span className="mtile-check" aria-hidden="true">✓</span>}
+            </button>))}
+        </div></div>
       {o && <Seg label={o.label} id="opt-l" values={o.values} value={opt} set={setOpt} name={o.name} />}
       <p className="small muted mode-blurb">{MODE_INFO[mode].blurb}</p>
+    </div>
+  );
+}
+
+/** The landing's attract loop: four racers and a finish line (a preview), beside the testnet's real latest block. */
+function LiveTrack() {
+  const [b, setB] = useState<number | null>(null);
+  useEffect(() => {
+    const read = () => fetch(`${REST}/cosmos/base/tendermint/v1beta1/blocks/latest`, { cache: "no-store" }).then((r) => r.json()).then((j) => { const h = Number(j?.block?.header?.height); if (h) setB(h); }).catch(() => {});
+    read(); const i = setInterval(read, 3000); return () => clearInterval(i);
+  }, []);
+  const racers = [["A", 0], ["K", 1], ["M", 2], ["T", 3]] as const;
+  return (
+    <div className="live" aria-hidden="true">
+      <div className="live-top"><span className="live-dot" />A race, previewed{b ? <span className="num in-block">testnet is at block {b.toLocaleString("en-US")}</span> : null}</div>
+      {racers.map(([n, k]) => (
+        <div key={k} className="live-lane"><span className="live-run" style={{ background: PALETTE[k], animationDuration: `${[5.2, 6.1, 5.6, 6.8][k]}s`, animationDelay: `${[0, .3, .15, .45][k]}s` }}>{n}</span></div>
+      ))}
+      <span className="live-finish" />
     </div>
   );
 }
@@ -288,13 +314,14 @@ function Landing({ wallet }: { wallet: Wallet }) {
         <div style={{ display: "grid", gap: 20 }}>
           <p className="small muted">A puzzle race on QoreChain</p>
           <h1 className="ld-h1">Five puzzles. <em>The chain calls the photo finish.</em></h1>
+          <LiveTrack />
           <p className="ld-lede">Race friends through quick puzzles (riddles, scrambled words, sums, emoji) or a real game: word guess or a sliding block puzzle. Nobody, the host included, knows the puzzles until the start block, and the finishing order is the order of the blocks.</p>
         </div>
         <div className="ld-card">
           <div className="field"><label className="field-label" htmlFor="l-name">Your name</label>
             <div className="control"><input id="l-name" className="input" value={nick} onChange={(e) => setNick(e.target.value)} placeholder="e.g. ada" maxLength={16} autoComplete="nickname" /></div></div>
           <ModePicker mode={mode} setMode={setMode} opt={opt} setOpt={setOpt} />
-          <button className="btn btn-primary btn-block" type="button" onClick={host} disabled={tx.busy} aria-busy={tx.busy}>Host a race</button>
+          <button className="btn btn-primary btn-block btn-play" type="button" onClick={host} disabled={tx.busy} aria-busy={tx.busy}>Host a race <span aria-hidden="true">▶</span></button>
           <p className="micro faint">Opening a race is one hybrid-signed transaction. Alone? Add two bots in the lobby.</p>
           <TxSteps tx={tx.t} kind="open" retry={tx.retry} />
           {tx.t.phase === "block" && <p className="msg" role="status"><span className="mark-ok" aria-hidden="true"><Check /></span><span>Race <span className="num">{opening}</span> is open. Taking you to the lobby…</span></p>}

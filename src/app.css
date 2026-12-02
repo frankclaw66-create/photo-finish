@@ -150,3 +150,44 @@ html, body { margin: 0; background: var(--paper); }
 .pod-3 .pod-step { height: 44px; }
 @keyframes pf-rise-pod { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: none; } }
 @container app (max-width: 720px) { .count-wrap { width: 150px; height: 150px; } }
+
+/* ---------- Bold game pass ---------- */
+.btn-play { height: 60px; font-size: 18px; border-radius: 12px; gap: 12px; }
+.btn-play span { font-size: 14px; }
+.mode-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.mtile { position: relative; display: grid; justify-items: start; align-content: space-between; gap: 10px; min-height: 92px; padding: 14px; border: 0; border-radius: 14px; color: #fff; text-align: left; cursor: pointer; font: 600 16px/20px var(--sans); box-shadow: inset 0 -4px 0 rgba(0,0,0,.18); transition: transform var(--d-micro) var(--ease), box-shadow var(--d-micro) var(--ease); }
+.mtile:hover { transform: translateY(-2px); }
+.mtile:active { transform: translateY(1px); box-shadow: inset 0 -2px 0 rgba(0,0,0,.18); }
+.mtile[aria-checked="true"] { box-shadow: inset 0 -4px 0 rgba(0,0,0,.18), 0 0 0 3px var(--paper), 0 0 0 6px var(--ink); }
+.mtile:focus-visible { outline: none; box-shadow: var(--focus); }
+.mtile-ic { font: 700 24px/1 var(--mono); letter-spacing: -.04em; }
+.m-riddles { background: #2F5FD0; } .m-unscramble { background: #7048E8; } .m-math { background: #0B7285; } .m-emoji { background: #C2255C; }
+.m-words { background: #237032; } .m-slide { background: #364FC7; }
+.mode-tiles.games .mtile { min-height: 110px; }
+/* attract loop */
+.live { position: relative; background: var(--surface); border-radius: 16px; box-shadow: var(--e-1); padding: 14px 16px 10px; display: grid; gap: 6px; overflow: hidden; max-width: 560px; }
+.live-top { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); font-weight: 500; margin-bottom: 4px; }
+.live-top .num { margin-left: auto; font-size: 12px; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--finish); animation: pf-blink 1.2s ease-in-out infinite; }
+@keyframes pf-blink { 50% { opacity: .25; } }
+.live-lane { position: relative; height: 34px; border-top: 1px dashed var(--rule); }
+.live-run { position: absolute; top: 4px; left: 0; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; color: #fff; font: 700 12px var(--sans); box-shadow: 0 0 0 2px var(--surface); animation: pf-run linear infinite; }
+@keyframes pf-run { 0% { left: 0; } 78% { left: calc(100% - 46px); } 100% { left: calc(100% - 46px); } }
+.live-finish { position: absolute; top: 36px; bottom: 10px; right: 16px; width: 12px; background: conic-gradient(var(--ink) 25%, transparent 0 50%, var(--ink) 0 75%, transparent 0) 0 0 / 6px 6px; border-radius: 2px; }
+/* chunkier race controls */
+.puzzle { font-size: 34px; line-height: 42px; }
+.input-lg { height: 64px; font-size: 22px; }
+.answer .btn { height: 64px; min-width: 110px; font-size: 17px; }
+.wg-row { grid-template-columns: repeat(var(--n), 62px); }
+.wg-t { height: 62px; font-size: 28px; }
+.lane-line { height: 4px; margin-top: -2px; border-radius: 2px; opacity: .85; }
+.lane-who { font-size: 17px; }
+.track { box-shadow: var(--e-2); }
+@container app (max-width: 560px) {
+  .puzzle { font-size: 26px; line-height: 32px; }
+  .wg-row { grid-template-columns: repeat(var(--n), 46px); }
+  .wg-t { height: 46px; font-size: 22px; }
+  .mtile { min-height: 80px; }
+}
+.mtile-check { position: absolute; top: 10px; right: 10px; width: 24px; height: 24px; border-radius: 50%; background: #fff; color: var(--ink); display: grid; place-items: center; font: 700 13px var(--sans); }
+.m-unscramble { background: #5F3DC4; } .m-emoji { background: #A61E4D; } .m-math { background: #0B6375; }
