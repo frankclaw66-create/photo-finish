@@ -13,6 +13,8 @@ Most multiplayer games trust a game server to start everyone together, keep the 
 - **Every move is hybrid-signed.** QoreX signs each transaction with secp256k1 plus ML-DSA-87, and the board marks it.
 
 - Live: https://photo-finish-neon.vercel.app
+
+![The board: a photo-finish strip. Time runs left to right from the start block; each finish is a mark at its block.](docs/board.png)
 - Code: https://github.com/frankclaw66-create/photo-finish
 
 ## Four modes
@@ -93,6 +95,6 @@ Each race's mailbox address follows from its code.
 
 ## Credits
 
-Scaffolded with `create-qorechain-dapp`. Built on `@qorechain/sdk`, `@qorechain/qoresign`, `@qorechain/pqc` (via QoreSign), the QoreX wallet, `cosmjs-types`, `@noble/hashes`, `@scure/base`, `@scure/bip39`, React and Vite. Built with Claude Code (Opus 5.5).
+Scaffolded with `create-qorechain-dapp`. Built on `@qorechain/sdk`, `@qorechain/qoresign`, `@qorechain/pqc` (via QoreSign), the QoreX wallet, `cosmjs-types`, `@noble/hashes`, `@scure/base`, `@scure/bip39`, React and Vite. Interface from the Slit-scan design (paper and ink, one accent that means "in a block", the board as a photo-finish strip). Built with Claude Code (Opus 5.5); how AI was used: [AI_USAGE.md](AI_USAGE.md).
 
 MIT licence.
