@@ -688,6 +688,7 @@ function WordTrack({ R, me, riddles, now, tx }: { R: Race; me: Player; riddles: 
   const [msg, setMsg] = useState("");
   const [nudge, setNudge] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [winning, setWinning] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const i = answers.length, n = R.opt;
   useEffect(() => { store.set(key, JSON.stringify(answers)); }, [answers, key]);
@@ -698,6 +699,7 @@ function WordTrack({ R, me, riddles, now, tx }: { R: Race; me: Player; riddles: 
   for (const r of rows) [...r.g].forEach((ch, k) => { const m = r.marks[k]; if (m === "g" || (m === "y" && letters[ch] !== "g") || !letters[ch]) letters[ch] = m; });
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (winning || busy) return;
     const g = norm(guess);
     if (g.length !== n) { setMsg(`${n} letters, please.`); setNudge((x) => x + 1); return; }
     setBusy(true); setMsg("");
@@ -709,8 +711,8 @@ function WordTrack({ R, me, riddles, now, tx }: { R: Race; me: Player; riddles: 
       setGuess("");
       setRows([...rows, { g, marks: j.marks }]);
       if (j.marks === "g".repeat(n) && riddles[i].hashes.includes(answerHash(R.id, riddles[i].id, g))) {
-        sfx.correct(); setMsg("");
-        setTimeout(() => { setRows([]); setAnswers((a) => [...a, g]); }, 160 * n + 600); // let the tiles flip first
+        sfx.correct(); setMsg(""); setWinning(true);
+        setTimeout(() => { setRows([]); setAnswers((a) => [...a, g]); setWinning(false); }, 160 * n + 600); // let the tiles flip first
       } else sfx.tick();
     } catch { setMsg("Couldn't reach the server. Try again."); } finally { setBusy(false); input.current?.focus(); }
   };
@@ -726,7 +728,7 @@ function WordTrack({ R, me, riddles, now, tx }: { R: Race; me: Player; riddles: 
       <form className="answer" onSubmit={submit}>
         <label className="vh" htmlFor="r-ans">Your guess</label>
         <input id="r-ans" ref={input} key={`n${nudge}`} className={`input input-lg input-mono ${nudge ? "nudge" : ""}`} value={guess} onChange={(e) => setGuess(e.target.value.replace(/[^a-z]/gi, "").slice(0, n))} placeholder={`a ${n}-letter word`} autoComplete="off" autoCapitalize="off" spellCheck={false} enterKeyHint="go" aria-describedby="r-msg" autoFocus maxLength={n} />
-        <button className="btn btn-primary" type="submit" disabled={busy} aria-busy={busy}>Guess</button>
+        <button className="btn btn-primary" type="submit" disabled={busy || winning} aria-busy={busy}>{winning ? "Cracked!" : "Guess"}</button>
       </form>
       <div className="kb" aria-hidden="true">{KEYS.map((row) => <div key={row}>{[...row].map((ch) => <span key={ch} className={`kb-k ${letters[ch] ?? ""}`}>{ch}</span>)}</div>)}</div>
       <div className="row-between" id="r-msg" aria-live="polite">

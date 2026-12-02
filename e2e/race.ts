@@ -70,7 +70,7 @@ if (MODE === "words") {
   console.log("wrong guess marks:", await page.locator(".wg-row").first().getAttribute("aria-label")); await page.waitForTimeout(900); await shot("3-guess");
   await page.getByLabel("Your guess", { exact: true }).fill("zzzz".slice(0, 1) + "qxqxqx".slice(0, OPT - 1)); await page.getByRole("button", { name: "Guess" }).click();
   await page.getByText("Not in the word list").waitFor({ timeout: 20_000 }); console.log("non-word refused");
-  for (const w of words) { await page.getByLabel("Your guess", { exact: true }).fill(w); await page.getByRole("button", { name: "Guess" }).click(); await page.waitForTimeout(1200); }
+  for (const w of words) { await page.getByRole("button", { name: "Guess" }).waitFor(); await page.getByLabel("Your guess", { exact: true }).fill(w); await page.getByRole("button", { name: "Guess" }).click(); await page.waitForTimeout(2400); }
 } else if (MODE === "slide") {
   const inv = scramble(R0.go!.hash, OPT).moves.slice().reverse().map((d) => ({ U: "D", D: "U", L: "R", R: "L" } as any)[d]);
   const key: Record<string, string> = { U: "ArrowUp", D: "ArrowDown", L: "ArrowLeft", R: "ArrowRight" };
