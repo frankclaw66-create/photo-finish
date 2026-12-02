@@ -1,7 +1,7 @@
 // The race rules. Every reader folds the same transactions the same way, so nobody needs a server to agree on
 // who joined, when it started, who finished first, or whether a finish was honest.
 //
-//   pf1 open <race> <nick>        the host opens the race and joins it
+//   pf1 open <race> <nick> <mode> the host opens the race (riddles, unscramble, math or emoji) and joins it
 //   pf1 join <race> <nick>        a player joins, before the start
 //   pf1 go   <race>               the host starts it; this transaction's hash picks the riddles
 //   pf1 done <race> <commit>      a player finishes: sha256 of the race, their address and their answers
@@ -18,7 +18,17 @@ export const answerHash = (race: string, riddleId: string, answer: string) => sh
 export const commitment = (race: string, address: string, answers: string[]) => shaHex(`pf1|${race}|${address}|${answers.map(norm).join(",")}`);
 export const cleanNick = (s: string) => s.replace(/[^A-Za-z0-9_\-.]/g, "").slice(0, 16) || "player";
 
-export type Riddle = { id: string; text: string; hint: string; hashes: string[]; letters: number };
+export type Riddle = { id: string; text: string; hint: string; hashes: string[]; letters: number; kind?: "text" | "number" };
+
+/** Four ways to race. The host picks one; it's written into the opening transaction. */
+export type Mode = "riddles" | "unscramble" | "math" | "emoji";
+export const MODES: Mode[] = ["riddles", "unscramble", "math", "emoji"];
+export const MODE_INFO: Record<Mode, { name: string; noun: string; blurb: string }> = {
+  riddles: { name: "Riddles", noun: "Riddle", blurb: "Five riddles from a bank nobody has seen." },
+  unscramble: { name: "Unscramble", noun: "Word", blurb: "Five scrambled words. TBUQI is QUBIT." },
+  math: { name: "Math sprint", noun: "Sum", blurb: "Five sums made from the start block's hash. No bank, nothing to leak." },
+  emoji: { name: "Emoji", noun: "Emoji", blurb: "Five emoji pairs, one word each. 🧱⛓️ is BLOCKCHAIN." },
+};
 
 export type Player = {
   address: string; nick: string; joined: Entry; host: boolean;
@@ -30,13 +40,13 @@ export type Player = {
 
 export type Race = {
   id: string; entries: Entry[];
-  open?: Entry; host?: string; players: Player[];
+  open?: Entry; host?: string; players: Player[]; mode: Mode;
   go?: Entry; startAt?: number; closeAt?: number; ended: boolean; endAt?: number;
   ignored: { entry: Entry; why: string }[];
 };
 
 export function fold(id: string, entries: Entry[], riddles: Riddle[] | null, now = Date.now()): Race {
-  const R: Race = { id, entries, players: [], ended: false, ignored: [] };
+  const R: Race = { id, entries, players: [], ended: false, ignored: [], mode: "riddles" };
   const player = (a: string) => R.players.find((p) => p.address === a);
   const skip = (entry: Entry, why: string) => R.ignored.push({ entry, why });
 
@@ -44,7 +54,7 @@ export function fold(id: string, entries: Entry[], riddles: Riddle[] | null, now
     switch (e.kind) {
       case "open":
         if (R.open) { skip(e, "the race was already open"); break; }
-        R.open = e; R.host = e.sender;
+        R.open = e; R.host = e.sender; R.mode = MODES.includes(e.args[1] as Mode) ? (e.args[1] as Mode) : "riddles";
         R.players.push({ address: e.sender, nick: cleanNick(e.args[0] ?? ""), joined: e, host: true });
         break;
       case "join":

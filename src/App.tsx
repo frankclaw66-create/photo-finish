@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@qorechain/sdk";
 import { REST, TAG, fetchEntries, newRaceId, short, txUrl, type Entry } from "./lib/chain";
-import { COUNTDOWN_MS, LIMIT_MS, MAX_PLAYERS, RIDDLES_PER_RACE, answerHash, cleanNick, commitment, fold, norm, standings, type Player, type Race, type Riddle } from "./lib/race";
+import { COUNTDOWN_MS, LIMIT_MS, MAX_PLAYERS, MODES, MODE_INFO, RIDDLES_PER_RACE, answerHash, cleanNick, commitment, fold, norm, standings, type Mode, type Player, type Race, type Riddle } from "./lib/race";
 import { connect, friendly, hasQorex, move } from "./lib/qorex";
 
 // ---------- small helpers ----------
@@ -93,6 +93,7 @@ function Home({ wallet }: { wallet: ReturnType<typeof useWallet> }) {
   const [nick, setNick] = useState(store.get("pf:nick"));
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState("");
+  const [mode, setMode] = useState<Mode>((store.get("pf:mode", "riddles") as Mode));
   const host = async () => {
     const n = cleanNick(nick); store.set("pf:nick", n); setNick(n);
     const a = wallet.address || (await wallet.connect());
@@ -100,18 +101,22 @@ function Home({ wallet }: { wallet: ReturnType<typeof useWallet> }) {
     const id = newRaceId();
     setBusy("Confirm in QoreX…");
     try {
-      await move(a, id, `${TAG} open ${id} ${n}`, () => setBusy("Opening the race on chain…"));
+      store.set("pf:mode", mode);
+      await move(a, id, `${TAG} open ${id} ${n} ${mode}`, () => setBusy("Opening the race on chain…"));
       location.hash = `#/r/${id}`;
     } catch (e) { wallet.setErr(friendly(e)); } finally { setBusy(""); }
   };
   return (
     <main className="home">
       <section className="hero">
-        <p className="eyebrow">A riddle race on QoreChain</p>
-        <h1>Five riddles.<br /><em>The chain calls the photo finish.</em></h1>
-        <p className="lede">Race friends through five riddles. Nobody, the host included, knows the riddles until the start block. Your answers stay sealed while others are still racing, and the finishing order is the order of the blocks. No game server decides who won.</p>
+        <p className="eyebrow">A puzzle race on QoreChain</p>
+        <h1>Five puzzles.<br /><em>The chain calls the photo finish.</em></h1>
+        <p className="lede">Race friends through five riddles, scrambled words, sums or emoji. Nobody, the host included, knows the puzzles until the start block. Your answers stay sealed while others are still racing, and the finishing order is the order of the blocks. No game server decides who won.</p>
         <div className="card start">
           <label>Your name<input value={nick} onChange={(e) => setNick(e.target.value)} placeholder="e.g. ada" maxLength={16} /></label>
+          <div className="modes" role="radiogroup" aria-label="Game mode">
+            {MODES.map((m) => <button key={m} type="button" role="radio" aria-checked={mode === m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}><b>{MODE_INFO[m].name}</b><span>{MODE_INFO[m].blurb}</span></button>)}
+          </div>
           <button className="btn ink" onClick={host} disabled={!!busy}>{busy || "Host a race"}</button>
           <div className="or"><span>or join with a code</span></div>
           <div className="row">
@@ -126,7 +131,7 @@ function Home({ wallet }: { wallet: ReturnType<typeof useWallet> }) {
         <h2>How a race works</h2>
         <ol>
           <li><b>Host and share.</b> The host opens a race (one transaction) and shares the link. Players join with QoreX, each with a hybrid-signed transaction. Alone? Add two bots.</li>
-          <li><b>The start block picks the riddles.</b> When the host starts, that transaction's hash picks 5 riddles from a bank nobody has seen. Every screen counts down from the same block.</li>
+          <li><b>The start block picks the puzzles.</b> When the host starts, that transaction's hash picks five puzzles in the host's mode (riddles, scrambled words or emoji from banks nobody has seen, or sums made from the hash itself). Every screen counts down from the same block.</li>
           <li><b>Race.</b> Each answer is checked in your browser. When you solve all five, one transaction seals your finish: a hash of your answers and your address. Nobody can read it, and nobody can copy it.</li>
           <li><b>Photo finish.</b> Places are the block order of the finishes, not anyone's clock. After the race, everyone's answers open and every screen checks them.</li>
         </ol>
@@ -185,7 +190,7 @@ function RacePage({ id, wallet }: { id: string; wallet: ReturnType<typeof useWal
     <main className="race">
       <div className="race-head">
         <div>
-          <p className="eyebrow">Race {id} · hosted by {R.players[0]?.nick}</p>
+          <p className="eyebrow">Race {id} · {MODE_INFO[R.mode].name} · hosted by {R.players[0]?.nick}</p>
           <h1>{!R.go ? "Lobby" : counting ? "Get ready" : R.ended ? "Results" : "Racing"}</h1>
         </div>
         {!R.go && <button className="btn ghost sm" onClick={() => navigator.clipboard?.writeText(link).then(() => setMsg("Link copied. Send it to the other players."))}>Copy invite link</button>}
@@ -194,9 +199,9 @@ function RacePage({ id, wallet }: { id: string; wallet: ReturnType<typeof useWal
       <div className="grid">
         <section className="main-col">
           {!R.go && <Lobby R={R} me={me} iAmHost={iAmHost} busy={busy} act={act} wallet={wallet} addBots={async () => { setBusy("Bots are joining…"); await botCall("join"); setBusy(""); refresh(); }} />}
-          {counting && <Countdown ms={R.startAt! - now} />}
+          {counting && <Countdown ms={R.startAt! - now} mode={R.mode} />}
           {started && me && !me.done && !R.ended && riddles && <Track R={R} me={me} riddles={riddles} busy={busy} act={act} now={now} />}
-          {started && me && !me.done && !R.ended && !riddles && <p className="fine">Fetching the riddles this start block picked…</p>}
+          {started && me && !me.done && !R.ended && !riddles && <p className="fine">Fetching the puzzles this start block picked…</p>}
           {started && !me && !R.ended && <div className="card"><p><b>You're watching.</b> The board updates as each finish lands on chain.</p></div>}
           {me?.done && !R.ended && <div className="card done-card"><p className="big">You finished {place(standings(R).indexOf(me) + 1)}</p><p className="fine">{fmt(me.ms)} by the chain's clock. Your answers stay sealed until the race ends, so nobody still racing can copy them.</p></div>}
           {R.ended && <Results R={R} me={me} busy={busy} act={act} riddles={riddles} />}
@@ -238,7 +243,7 @@ function Lobby({ R, me, iAmHost, busy, act, wallet, addBots }: { R: Race; me?: P
             {!R.players.some(isBot) && <button className="btn ghost" disabled={!!busy} onClick={addBots}>Add two bots</button>}
             <button className="btn ink" disabled={!!busy || R.players.length < 2} onClick={() => act("Starting on chain…", `${TAG} go ${R.id}`)}>{busy || "Start the race"}</button>
           </div>
-          <p className="fine">The start transaction's hash picks the riddles, so you don't know them either.</p>
+          <p className="fine">Mode: <b>{MODE_INFO[R.mode].name}</b>. The start transaction's hash picks the puzzles, so you don't know them either.</p>
         </>
       )}
       {wallet.address && bal !== null && <p className="fine">Your testnet balance: {bal} QOR (read with @qorechain/sdk). Each move costs a tiny fee.</p>}
@@ -246,9 +251,9 @@ function Lobby({ R, me, iAmHost, busy, act, wallet, addBots }: { R: Race; me?: P
   );
 }
 
-function Countdown({ ms }: { ms: number }) {
+function Countdown({ ms, mode }: { ms: number; mode: Mode }) {
   const n = Math.ceil(ms / 1000);
-  return <div className="countdown" aria-live="assertive"><span key={n}>{n > 0 ? n : "Go"}</span><p className="fine">Started at the same block on every screen. {RIDDLES_PER_RACE} riddles, {LIMIT_MS / 60000} minutes.</p></div>;
+  return <div className="countdown" aria-live="assertive"><span key={n}>{n > 0 ? n : "Go"}</span><p className="fine">Started at the same block on every screen. {MODE_INFO[mode].name}: {RIDDLES_PER_RACE} puzzles, {LIMIT_MS / 60000} minutes.</p></div>;
 }
 
 function Track({ R, me, riddles, busy, act, now }: { R: Race; me: Player; riddles: Riddle[]; busy: string; act: (l: string, m: string) => void; now: number }) {
@@ -281,15 +286,15 @@ function Track({ R, me, riddles, busy, act, now }: { R: Race; me: Player; riddle
   };
   return (
     <div className="card track">
-      <div className="progress" aria-label={`Riddle ${i + 1} of ${riddles.length}`}>{riddles.map((_, k) => <span key={k} className={k < i ? "ok" : k === i ? "now" : ""} />)}</div>
-      <p className="r-k">Riddle {i + 1} of {riddles.length} · {fmt(Math.max(0, now - R.startAt!))}</p>
-      <p className="riddle">{r.text}</p>
+      <div className="progress" aria-label={`${MODE_INFO[R.mode].noun} ${i + 1} of ${riddles.length}`}>{riddles.map((_, k) => <span key={k} className={k < i ? "ok" : k === i ? "now" : ""} />)}</div>
+      <p className="r-k">{MODE_INFO[R.mode].noun} {i + 1} of {riddles.length} · {fmt(Math.max(0, now - R.startAt!))}</p>
+      <p className={`riddle ${R.mode}`}>{R.mode === "unscramble" ? <>Unscramble: <span className="tiles">{r.text}</span></> : R.mode === "math" ? <span className="sum">{r.text} = ?</span> : r.text}</p>
       <form onSubmit={check} className={`answer ${wrong ? "shake" : ""}`} key={wrong}>
-        <input ref={input} value={guess} onChange={(e) => setGuess(e.target.value)} placeholder={`${r.letters} letters`} autoComplete="off" autoCapitalize="off" spellCheck={false} aria-label="Your answer" />
+        <input ref={input} value={guess} onChange={(e) => setGuess(e.target.value)} placeholder={r.kind === "number" ? "the answer" : `${r.letters} letters`} inputMode={r.kind === "number" ? "numeric" : "text"} autoComplete="off" autoCapitalize="off" spellCheck={false} aria-label="Your answer" />
         <button className="btn ink">Check</button>
       </form>
       <div className="row between">
-        {hint ? <p className="hint">Hint: {r.hint}</p> : <button className="btn quiet sm" onClick={() => setHint(true)}>Show a hint</button>}
+        {!r.hint ? <span className="fine">No hints in a sprint.</span> : hint ? <p className="hint">Hint: {r.hint}</p> : <button className="btn quiet sm" onClick={() => setHint(true)}>Show a hint</button>}
         {wrong > 0 && <span className="fine">Not that one. Checked in your browser; nothing was sent.</span>}
       </div>
     </div>
@@ -309,7 +314,7 @@ function Results({ R, me, busy, act, riddles }: { R: Race; me?: Player; busy: st
         ? <button className="btn ink" disabled={!!busy} onClick={() => act("Showing your answers on chain…", `${TAG} show ${R.id} ${answers.map(norm).join(",")}`)}>{busy || "Show my answers to confirm my place"}</button>
         : <p className="err">This browser doesn't have your answers, so it can't confirm your place. Open the race on the device you raced on.</p>)}
       {riddles && (
-        <details className="answers"><summary>The riddles and answers</summary>
+        <details className="answers"><summary>The puzzles and answers</summary>
           <ol>{riddles.map((r, k) => <li key={r.id}>{r.text}<span>{order.find((p) => p.answers)?.answers?.[k] ?? "…"}</span></li>)}</ol>
         </details>
       )}

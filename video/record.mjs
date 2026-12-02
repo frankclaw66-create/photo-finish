@@ -119,11 +119,13 @@ await cdp.send("Page.startScreencast", { format: "jpeg", quality: 92, maxWidth: 
 await page.goto(URL); await page.waitForSelector("h1"); await wait(600);
 
 await ov("card", "<div></div>"); await wait(700); const startT = now() - offset;
-await card(`<div class="logo"></div><h1>Photo Finish</h1><p class="lead">Five riddles. The chain calls the photo finish.</p><p class="meta">A riddle race on QoreChain · every move ML-DSA-87 signed</p>`, 3200, true, "Photo Finish. A riddle race, refereed by QoreChain.");
+await card(`<div class="logo"></div><h1>Photo Finish</h1><p class="lead">Five puzzles. The chain calls the photo finish.</p><p class="meta">A puzzle race on QoreChain · every move ML-DSA-87 signed</p>`, 3200, true, "Photo Finish. A puzzle race, refereed by QoreChain.");
 await card(`<p class="k">The idea</p><h2>Multiplayer games trust a server.</h2><ul><li>To start everyone together.</li><li>To keep the clock.</li><li>To say who won.</li></ul><p class="lead s">Photo Finish hands all three to the chain.</p>`, 5000, false, "Multiplayer games trust a server to start everyone together, keep the clock, and say who won. Photo Finish hands all three to the chain.");
 await ov("wallet", true);
 
 // host
+await cap("Four modes", "Riddles, scrambled words, math sprints or emoji. The host picks one.", 200);
+for (const m of ["Unscramble", "Math sprint", "Emoji", "Riddles"]) { await click(page.getByRole("radio", { name: new RegExp(`^${m}`) }), 380); await wait(500); }
 await cap("Host a race", "Pick a name and host a race. Every move is a hybrid-signed transaction.", 300);
 await click(page.getByLabel("Your name"), 600); await page.keyboard.type("ada", { delay: 110 });
 await click(page.getByRole("button", { name: "Host a race" }));
@@ -173,8 +175,8 @@ await cap("Every place checks", "Three finishers, three sealed finishes, every a
 await ov("caption", null); await quiet();
 await ov("wallet", false);
 
-await card(`<p class="k">On QoreChain</p><table><tr><td>Scaffold</td><td>create-qorechain-dapp</td></tr><tr><td>Every move</td><td>QoreX · secp256k1 + ML-DSA-87 hybrid</td></tr><tr><td>Riddles</td><td>picked by the start block's hash</td></tr><tr><td>Finishes</td><td>sealed SHA-256 commitments, block order</td></tr></table>`, 3500, true, "Scaffolded with create-qorechain-dapp, every move hybrid-signed, and refereed by QoreChain.");
-await card(`<div class="logo"></div><h1>Photo Finish</h1><p class="lead">Five riddles. The chain calls the photo finish.</p><p class="meta">photo-finish-neon.vercel.app · open it in QoreX</p>`, 3200, true, "Photo Finish. Host a race at photo finish neon dot vercel dot app.");
+await card(`<p class="k">On QoreChain</p><table><tr><td>Scaffold</td><td>create-qorechain-dapp</td></tr><tr><td>Every move</td><td>QoreX · secp256k1 + ML-DSA-87 hybrid</td></tr><tr><td>Puzzles</td><td>picked by the start block's hash</td></tr><tr><td>Finishes</td><td>sealed SHA-256 commitments, block order</td></tr></table>`, 3500, true, "Scaffolded with create-qorechain-dapp, every move hybrid-signed, and refereed by QoreChain.");
+await card(`<div class="logo"></div><h1>Photo Finish</h1><p class="lead">Five puzzles. The chain calls the photo finish.</p><p class="meta">photo-finish-neon.vercel.app · open it in QoreX</p>`, 3200, true, "Photo Finish. Host a race at photo finish neon dot vercel dot app.");
 
 { const left = voiceEnd + 0.8 - (now() - offset); if (left > 0) await wait(left * 1000); }
 const stopT = now() - offset;
@@ -227,7 +229,7 @@ function OVERLAY() {
   #__v .chip{position:absolute;right:24px;top:72px;padding:8px 14px;border-radius:999px;background:rgba(23,23,27,.92);border:1px solid rgba(255,255,255,.1);
     font:500 13px/1 'Geist Mono',ui-monospace,monospace;color:#A1A1AA;opacity:0;transition:opacity .3s}
   #__v .chip.on{opacity:1}
-  #__v .wal{position:absolute;left:24px;top:72px;padding:7px 12px;border-radius:999px;background:rgba(23,23,27,.92);border:1px solid rgba(255,255,255,.1);font:500 12px/1 'Geist Mono',ui-monospace,monospace;color:#A1A1AA;opacity:0;transition:opacity .3s}
+  #__v .wal{position:absolute;left:24px;bottom:24px;padding:7px 12px;border-radius:999px;background:rgba(23,23,27,.92);border:1px solid rgba(255,255,255,.1);font:500 12px/1 'Geist Mono',ui-monospace,monospace;color:#A1A1AA;opacity:0;transition:opacity .3s}
   #__v .wal.on{opacity:1}
   #__v .chip i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#7AB4FF;margin-right:8px;animation:pulse 1s infinite}
   @keyframes pulse{50%{opacity:.25}}

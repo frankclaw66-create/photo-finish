@@ -1,12 +1,12 @@
 # Photo Finish
 
-**Five riddles. The chain calls the photo finish.**
+**Five puzzles. The chain calls the photo finish.**
 
-A riddle race for two to eight players on QoreChain, built for **Build Before Q-Day**, category **Quantum Pass**. Testnet only (`qorechain-diana`).
+A puzzle race for two to eight players on QoreChain, in four modes, built for **Build Before Q-Day**, category **Quantum Pass**. Testnet only (`qorechain-diana`).
 
 Most multiplayer games trust a game server to start everyone together, keep the clock and say who won. Photo Finish has no game server for any of that. The chain is the room, the clock and the referee:
 
-- **The start block picks the riddles.** When the host starts, that transaction's hash picks 5 riddles from a bank nobody has seen, so nobody, the host included, can prepare. Every screen counts down from the same block.
+- **The start block picks the puzzles.** When the host starts, that transaction's hash picks five puzzles, so nobody, the host included, can prepare. Every screen counts down from the same block.
 - **Finishes are sealed.** When you solve all five, one transaction carries `sha256(race, your address, your answers)`. Players still racing can't read your answers off the chain, and nobody can copy your finish, because your address is inside it.
 - **Block order is the photo finish.** Places are the order of the finish transactions: block, then position in the block. Not anyone's clock.
 - **Answers open after the race.** Each player shows their answers; every screen checks them against the sealed finish and each riddle's answer hash. A place counts once it checks.
@@ -14,6 +14,17 @@ Most multiplayer games trust a game server to start everyone together, keep the 
 
 - Live: https://photo-finish-neon.vercel.app
 - Code: https://github.com/frankclaw66-create/photo-finish
+
+## Four modes
+
+| Mode | Five of these | Where they come from |
+|---|---|---|
+| Riddles | "What has hands but can't clap?" | A server-side bank of 40, picked by the start hash |
+| Unscramble | `T B U Q I` → QUBIT | 40 words, letters shuffled by the start hash |
+| Math sprint | `47 × 6 + 13` | Made from the start hash itself: no bank, nothing to leak |
+| Emoji | 🧱⛓️ → BLOCKCHAIN | A bank of 30 emoji pairs |
+
+The host picks the mode; it's written into the opening transaction (`pf1 open <race> <name> <mode>`), so every screen agrees.
 
 ## Play
 
@@ -29,7 +40,7 @@ Most multiplayer games trust a game server to start everyone together, keep the 
 A race is a mailbox address derived from its code (`bech32("qor", sha256("photo-finish/race/<code>")[0:20])`); nobody holds its key. Every move is a 1 uqor `MsgSend` to it with a memo:
 
 ```
-pf1 open <race> <name>       host opens and joins
+pf1 open <race> <name> <mode>   host opens (riddles, unscramble, math, emoji) and joins
 pf1 join <race> <name>       a player joins, before the start
 pf1 go   <race>              host starts; this tx hash picks the riddles
 pf1 done <race> <commit>     sha256("pf1|race|address|answers")
@@ -61,7 +72,7 @@ It never decides who won.
 npm install
 npm run dev                      # http://localhost:5188 (API routes run inside Vite)
 npx tsx scripts/setup-bots.ts    # once: bot keys in .keys/ (git-ignored), ML-DSA-87 keys registered
-npx tsx e2e/race.ts              # a whole race on testnet with a stand-in wallet and the bots
+npx tsx e2e/race.ts [mode]       # a whole race on testnet with a stand-in wallet and the bots
 ```
 
 ## Testnet addresses

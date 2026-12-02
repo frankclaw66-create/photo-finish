@@ -7,47 +7,55 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { readFileSync, existsSync } from "node:fs";
-import { REST, TAG, fetchEntries, mailbox, msgSend } from "../src/lib/chain.js";
-import { RIDDLES_PER_RACE, answerHash, commitment, fold, norm, type Riddle } from "../src/lib/race.js";
+import { TAG, fetchEntries, mailbox, msgSend } from "../src/lib/chain.js";
+import { RIDDLES_PER_RACE, answerHash, commitment, fold, norm, type Mode, type Riddle } from "../src/lib/race.js";
 import { submit, walletFromMnemonic, type Wallet } from "./tx.js";
 
 type BankItem = { id: string; text: string; hint: string; answers: string[] };
+type Bank = { riddles: BankItem[]; words: { id: string; word: string; hint: string }[]; emoji: BankItem[] };
 type Res = { status: number; body: string; headers?: Record<string, string> };
 const json = (status: number, o: unknown): Res => ({ status, body: JSON.stringify(o), headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
-function bank(): BankItem[] {
-  if (process.env.RIDDLE_BANK) return JSON.parse(process.env.RIDDLE_BANK);
-  const f = new URL("./bank.json", import.meta.url);
-  if (existsSync(f)) return JSON.parse(readFileSync(f, "utf8"));
-  return JSON.parse(readFileSync(new URL("./bank.sample.json", import.meta.url), "utf8"));
+function bank(): Bank {
+  const raw = process.env.RIDDLE_BANK ? JSON.parse(process.env.RIDDLE_BANK)
+    : JSON.parse(readFileSync(new URL(existsSync(new URL("./bank.json", import.meta.url)) ? "./bank.json" : "./bank.sample.json", import.meta.url), "utf8"));
+  return Array.isArray(raw) ? { riddles: raw, words: [], emoji: [] } : raw;
 }
 
-/** The race's riddles, in order, picked by the start transaction's hash. */
-function pick(goHash: string): BankItem[] {
+/** Deterministic randomness from the start transaction: nobody knows it before that block. */
+const rand = (seed: string, k: number) => parseInt(bytesToHex(sha256(utf8ToBytes(`${seed}|${k}`))).slice(0, 8), 16);
+function choose<T>(list: T[], seed: string): T[] {
+  return list.map((r, i) => ({ r, k: rand(seed, i) })).sort((x, y) => x.k - y.k).slice(0, RIDDLES_PER_RACE).map((x) => x.r);
+}
+
+/** The race's five puzzles, in order, made from the start transaction's hash. */
+function pick(goHash: string, mode: Mode): BankItem[] {
   const b = bank();
-  const order = b.map((r, i) => ({ r, k: bytesToHex(sha256(utf8ToBytes(`${goHash}|${i}`))) })).sort((x, y) => (x.k < y.k ? -1 : 1));
-  return order.slice(0, RIDDLES_PER_RACE).map((x) => x.r);
-}
-
-/** Is this a real start transaction for this race, in a block? */
-async function startTx(race: string, hash: string) {
-  if (!/^[0-9A-F]{64}$/i.test(hash)) return null;
-  const r = await fetch(`${REST}/cosmos/tx/v1beta1/txs/${hash}`, { cache: "no-store" });
-  if (!r.ok) return null;
-  const t = (await r.json()).tx_response;
-  const body = t?.tx?.body;
-  const send = (body?.messages ?? []).find((m: any) => m["@type"]?.endsWith("MsgSend") && m.to_address === mailbox(race));
-  return t?.code === 0 && send && String(body.memo).trim() === `${TAG} go ${race}` ? t : null;
+  if (mode === "math") return Array.from({ length: RIDDLES_PER_RACE }, (_, k) => {
+    const r = (n: number) => rand(goHash, 100 + k * 10 + n);
+    const a = 12 + (r(1) % 88), m = 3 + (r(2) % 9), c = 5 + (r(3) % 60);
+    const form = r(4) % 3 === 1 && a * m <= c ? 0 : r(4) % 3; // never negative
+    const [text, v] = form === 0 ? [`${a} × ${m} + ${c}`, a * m + c] : form === 1 ? [`${a} × ${m} − ${c}`, a * m - c] : [`${a} + ${c} × ${m}`, a + c * m];
+    return { id: `m${k + 1}`, text, hint: "", answers: [String(v)] };
+  });
+  if (mode === "unscramble") return choose(b.words, goHash).map((w, k) => {
+    const letters = w.word.toUpperCase().split("");
+    let mixed = letters.map((ch, i) => ({ ch, k: rand(goHash, 500 + k * 50 + i) })).sort((x, y) => x.k - y.k).map((x) => x.ch).join("");
+    if (mixed === w.word.toUpperCase()) mixed = mixed.slice(1) + mixed[0];
+    return { id: w.id, text: mixed.split("").join(" "), hint: w.hint, answers: [w.word] };
+  });
+  return choose(mode === "emoji" ? b.emoji : b.riddles, goHash);
 }
 
 export async function handleRiddles(race: string, go: string): Promise<Res> {
   if (!/^[0-9a-f]{8}$/.test(race)) return json(400, { error: "bad race id" });
-  if (!(await startTx(race, go))) return json(404, { error: "that race hasn't started on chain yet" });
-  const riddles: Riddle[] = pick(go.toUpperCase()).map((r) => ({
-    id: r.id, text: r.text, hint: r.hint, letters: norm(r.answers[0]).length,
+  const R = fold(race, await fetchEntries(race), null);
+  if (!R.go || R.go.hash.toUpperCase() !== go.toUpperCase()) return json(404, { error: "that race hasn't started on chain yet" });
+  const riddles: Riddle[] = pick(R.go.hash.toUpperCase(), R.mode).map((r) => ({
+    id: r.id, text: r.text, hint: r.hint, letters: norm(r.answers[0]).length, kind: R.mode === "math" ? "number" : "text",
     hashes: r.answers.map((a) => answerHash(race, r.id, a)),
   }));
-  return json(200, { riddles });
+  return json(200, { mode: R.mode, riddles });
 }
 
 // ---------- bots ----------
@@ -89,7 +97,7 @@ export async function handleBots(race: string, action: string): Promise<Res> {
 
     // tick: finish when it's each bot's time, show answers once the race is over
     if (!R.go) return json(200, { done });
-    const riddles = pick(R.go.hash.toUpperCase());
+    const riddles = pick(R.go.hash.toUpperCase(), R.mode);
     const answers = riddles.map((r) => norm(r.answers[0]));
     const seed = parseInt(R.go.hash.slice(0, 8), 16);
     for (const [i, w] of wallets.entries()) {

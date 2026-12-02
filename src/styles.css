@@ -102,3 +102,13 @@ label { display: grid; gap: 6px; font-size: 14px; color: var(--tx2); }
   .race h1 { font-size: 32px; }
 }
 @media (max-width: 480px) { .how ol { grid-template-columns: 1fr; } .riddle { font-size: 22px; } .countdown span { font-size: 110px; } }
+
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.modes button { text-align: left; background: var(--bg); color: var(--tx2); border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; cursor: pointer; display: grid; gap: 2px; transition: border-color .15s, background-color .15s; }
+.modes button b { color: var(--tx); font-size: 15px; }
+.modes button span { font-size: 12px; line-height: 1.35; }
+.modes button.on { border-color: var(--lime); background: rgba(212,255,58,.06); }
+.riddle .tiles { display: inline-block; font: 700 30px var(--mono); letter-spacing: .14em; color: var(--lime); margin-top: 6px; }
+.riddle.unscramble { display: grid; gap: 4px; font-size: 18px; color: var(--tx2); font-weight: 500; }
+.riddle.math .sum { font: 700 42px var(--mono); letter-spacing: -.01em; }
+.riddle.emoji { font-size: 64px; line-height: 1.1; }

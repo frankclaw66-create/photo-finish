@@ -37,7 +37,10 @@ await page.addInitScript({ content: `window.qorex = { native: {
 } };` });
 
 await page.goto(BASE); await page.waitForSelector("h1");
+const MODE = process.argv[2] ?? "riddles";
+const MODE_NAME: Record<string, string> = { riddles: "Riddles", unscramble: "Unscramble", math: "Math sprint", emoji: "Emoji" };
 await page.getByLabel("Your name").fill("tester");
+await page.getByRole("radio", { name: new RegExp(`^${MODE_NAME[MODE]}`) }).click();
 await page.getByRole("button", { name: "Host a race" }).click();
 await page.waitForURL(/#\/r\/[0-9a-f]{8}/, { timeout: 90_000 });
 const id = page.url().split("/r/")[1]; lap(`race ${id} open`);
@@ -47,12 +50,19 @@ await page.waitForFunction(() => document.querySelectorAll(".board li").length >
 await page.getByRole("button", { name: "Start the race" }).click();
 await page.locator(".countdown").waitFor({ timeout: 60_000 }); lap("countdown");
 await page.locator(".riddle").waitFor({ timeout: 60_000 }); lap("racing");
+const B = JSON.parse(readFileSync(new URL("../server/bank.json", import.meta.url), "utf8"));
+const solve = (text: string): string => {
+  if (MODE === "math") { const [x, op1, y, op2, z] = text.replace(" = ?", "").split(" "); const n = (v: string) => Number(v);
+    return String(op1 === "×" ? (op2 === "+" ? n(x) * n(y) + n(z) : n(x) * n(y) - n(z)) : n(x) + n(y) * n(z)); }
+  if (MODE === "unscramble") { const t = text.replace(/^Unscramble:\s*/, "").replace(/\s/g, "").toLowerCase().split("").sort().join("");
+    return B.words.find((w: any) => w.word.split("").sort().join("") === t).word; }
+  return (MODE === "emoji" ? B.emoji : B.riddles).find((x: any) => x.text === text).answers[0];
+};
 for (let k = 0; k < 5; k++) {
   const text = await page.locator(".riddle").innerText();
-  const b = JSON.parse(readFileSync(new URL("../server/bank.json", import.meta.url), "utf8")) as any[];
-  const item = b.find((x) => x.text === text);
-  if (k === 0) { await page.getByLabel("Your answer").fill("definitely wrong"); await page.getByRole("button", { name: "Check" }).click(); await page.waitForTimeout(400); }
-  await page.getByLabel("Your answer").fill(item.answers[0]); await page.getByRole("button", { name: "Check" }).click();
+  if (k === 0) { await page.getByLabel("Your answer").fill("123456 wrong"); await page.getByRole("button", { name: "Check" }).click(); await page.waitForTimeout(400); }
+  const ans = solve(text); if (k === 0) console.log(`first puzzle: ${text.replace(/\s+/g, " ")} -> ${ans}`);
+  await page.getByLabel("Your answer").fill(ans); await page.getByRole("button", { name: "Check" }).click();
   await page.waitForTimeout(500);
 }
 lap("solved all five");

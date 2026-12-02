@@ -1,51 +1,135 @@
-[
- {
-  "id": "s1",
-  "text": "Sample: what has keys but opens no locks?",
-  "hint": "You type on it.",
-  "answers": [
-   "piano",
-   "keyboard"
-  ]
- },
- {
-  "id": "s2",
-  "text": "Sample: a quantum bit.",
-  "hint": "Five letters.",
-  "answers": [
-   "qubit"
-  ]
- },
- {
-  "id": "s3",
-  "text": "Sample: what has hands but can't clap?",
-  "hint": "Tick tock.",
-  "answers": [
-   "clock"
-  ]
- },
- {
-  "id": "s4",
-  "text": "Sample: the first block of a chain.",
-  "hint": "Genesis.",
-  "answers": [
-   "genesis"
-  ]
- },
- {
-  "id": "s5",
-  "text": "Sample: what gets wetter as it dries?",
-  "hint": "Bathroom.",
-  "answers": [
-   "towel"
-  ]
- },
- {
-  "id": "s6",
-  "text": "Sample: what has a head and a tail but no body?",
-  "hint": "Flip it.",
-  "answers": [
-   "coin"
-  ]
- }
-]
+{
+ "riddles": [
+  {
+   "id": "s1",
+   "text": "Sample: what has keys but opens no locks?",
+   "hint": "You type on it.",
+   "answers": [
+    "piano",
+    "keyboard"
+   ]
+  },
+  {
+   "id": "s2",
+   "text": "Sample: a quantum bit.",
+   "hint": "Five letters.",
+   "answers": [
+    "qubit"
+   ]
+  },
+  {
+   "id": "s3",
+   "text": "Sample: what has hands but can't clap?",
+   "hint": "Tick tock.",
+   "answers": [
+    "clock"
+   ]
+  },
+  {
+   "id": "s4",
+   "text": "Sample: the first block of a chain.",
+   "hint": "Genesis.",
+   "answers": [
+    "genesis"
+   ]
+  },
+  {
+   "id": "s5",
+   "text": "Sample: what gets wetter as it dries?",
+   "hint": "Bathroom.",
+   "answers": [
+    "towel"
+   ]
+  },
+  {
+   "id": "s6",
+   "text": "Sample: what has a head and a tail but no body?",
+   "hint": "Flip it.",
+   "answers": [
+    "coin"
+   ]
+  }
+ ],
+ "words": [
+  {
+   "id": "sw1",
+   "word": "sample",
+   "hint": "An example"
+  },
+  {
+   "id": "sw2",
+   "word": "orange",
+   "hint": "A fruit"
+  },
+  {
+   "id": "sw3",
+   "word": "planet",
+   "hint": "Orbits a star"
+  },
+  {
+   "id": "sw4",
+   "word": "castle",
+   "hint": "A king's home"
+  },
+  {
+   "id": "sw5",
+   "word": "bridge",
+   "hint": "Crosses a river"
+  },
+  {
+   "id": "sw6",
+   "word": "winter",
+   "hint": "Cold season"
+  }
+ ],
+ "emoji": [
+  {
+   "id": "se1",
+   "text": "☀️🌻",
+   "answers": [
+    "sunflower"
+   ],
+   "hint": "A flower"
+  },
+  {
+   "id": "se2",
+   "text": "⭐🐟",
+   "answers": [
+    "starfish"
+   ],
+   "hint": "Sea"
+  },
+  {
+   "id": "se3",
+   "text": "⛄👨",
+   "answers": [
+    "snowman"
+   ],
+   "hint": "Winter"
+  },
+  {
+   "id": "se4",
+   "text": "🌧️🧥",
+   "answers": [
+    "raincoat"
+   ],
+   "hint": "Dry"
+  },
+  {
+   "id": "se5",
+   "text": "🐶🏠",
+   "answers": [
+    "doghouse"
+   ],
+   "hint": "Pet"
+  },
+  {
+   "id": "se6",
+   "text": "📬📦",
+   "answers": [
+    "mailbox"
+   ],
+   "hint": "Letters"
+  }
+ ]
+}
